@@ -21,7 +21,7 @@ import { chmodSync, existsSync, readFileSync, readdirSync, realpathSync, rmSync,
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scenarios } from './scenarios.mjs';
-import { claudeArgs, ensureDir, loadState, outDir, parseArgs, run, stageDir, writePrivate } from './lib.mjs';
+import { claudeArgs, ensureDir, loadState, outDir, parseArgs, run, stageDir, withProfileServer, writePrivate } from './lib.mjs';
 
 const opts = parseArgs(process.argv.slice(2));
 const model = opts.model || process.env.DEMO_RECORD_MODEL || 'sonnet';
@@ -155,7 +155,7 @@ async function recordTerminal(scenario) {
   const tape = join(workDir, `${scenario.id}.tape`);
   writeFileSync(tape, tapeFor(scenario, launcher, raw));
   console.log(`● ${scenario.id}: recording terminal take with ${model} (up to ${scenario.maxSeconds ?? 90}s)…`);
-  await run('vhs', [tape], { stdio: ['ignore', 'ignore', 'pipe'] });
+  await withProfileServer(state, scenario.profile, () => run('vhs', [tape], { stdio: ['ignore', 'ignore', 'pipe'] }));
   return trimIdleTail(raw, join(clipsDir, `${scenario.order}-${scenario.id}-1term.mp4`), scenario);
 }
 
@@ -250,6 +250,35 @@ async function titleCard(card, browser) {
   return clip;
 }
 
+/**
+ * A still card showing lines of a log (e.g. the audit log entries a take produced), styled like
+ * a terminal. scenario.logShot(state) returns { heading, lines } or null.
+ */
+async function logCard(scenario, browser) {
+  const shot = await scenario.logShot(loadState());
+  if (!shot?.lines?.length) {
+    console.warn(`  ${scenario.id}: no log lines to show, skipping`);
+    return null;
+  }
+  const page = await browser.newPage({ viewport: { width: W, height: H } });
+  const line = (l) =>
+    `<div style="white-space:pre;overflow:hidden;text-overflow:ellipsis">${l.map(([text, color]) => `<span style="color:${color ?? '#e4e4e7'}">${esc(text)}</span>`).join('')}</div>`;
+  await page.setContent(`<!doctype html><html><body style="margin:0;width:${W}px;height:${H}px;display:flex;
+    flex-direction:column;justify-content:center;align-items:center;background:#16161e;
+    font-family:ui-monospace,Menlo,monospace">
+    <div style="width:1680px;background:#1e1e2e;border-radius:14px;padding:40px 48px;box-shadow:0 20px 60px #0008">
+      <div style="font-size:26px;color:#a78bfa;margin-bottom:28px">${esc(shot.heading)}</div>
+      <div style="font-size:28px;line-height:1.7">${shot.lines.map(line).join('')}</div>
+    </div>
+  </body></html>`);
+  const png = join(workDir, `${scenario.id}-log.png`);
+  await page.screenshot({ path: png });
+  await page.close();
+  const clip = join(clipsDir, `${scenario.order}-${scenario.id}-3log.mp4`);
+  await run('ffmpeg', ['-y', '-loglevel', 'error', '-loop', '1', '-t', String(shot.seconds ?? 6), '-i', png, ...encodeArgs(), clip]);
+  return clip;
+}
+
 function encodeArgs(pre = []) {
   return [
     '-vf', `${pre.map((f) => `${f},`).join('')}scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=#16161e,fps=${FPS},format=yuv420p`,
@@ -305,6 +334,7 @@ async function main() {
         }
         if (opts.retrim) continue;
         if (s.browserShot && !opts['skip-browser']) await recordBrowser(s, browser);
+        if (s.logShot) await logCard(s, browser);
       }
     } finally {
       await browser.close();

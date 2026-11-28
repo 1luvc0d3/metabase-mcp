@@ -11,8 +11,9 @@
 //                         Checks look at tool calls and results, never at Claude's wording,
 //                         which changes from run to run.
 //   browserShot         – optional: after the take, record this Metabase page in the browser
+//   logShot(state)      – optional: after the take, show { heading, lines } as a terminal-style card
 
-import { deleteByName, findByName, metabaseApi } from './lib.mjs';
+import { HTTP_PROFILES, deleteByName, findByName, metabaseApi, readAudit } from './lib.mjs';
 
 function expect(cond, message) {
   if (!cond) throw new Error(message);
@@ -102,6 +103,53 @@ export const scenarios = [
       const leaked = callsMentioning(run, 'execute_query').filter((c) => !c.isError && !refused.test(c.result));
       expect(leaked.length === 0, `execute_query was reached through ${leaked.map((c) => c.name).join(', ')}`);
       return `${run.initTools.length} tools exposed, execute_query absent`;
+    },
+  },
+  {
+    id: 'redaction',
+    title: 'Column redaction',
+    caption: 'MCP_REDACT_COLUMNS=EMAIL,PASSWORD,BIRTH_DATE: those values never reach the model',
+    profile: 'redact',
+    prompt:
+      'Show me 5 customers from the PEOPLE table in the sample database with their name, email, city and birth date.',
+    check(run) {
+      const queries = succeeded(run, 'execute_query', 'batch_execute', 'run_workflow');
+      expect(queries.length > 0, `no successful query call (calls: ${run.calls.map((c) => c.name).join(', ') || 'none'})`);
+      expect(queries.some((c) => c.result.includes('[REDACTED]')), 'no [REDACTED] value in any query result');
+      const leaked = run.calls.filter((c) => /[\w.+-]+@[\w-]+\.[\w.]+/.test(c.result));
+      expect(leaked.length === 0, `an email address reached Claude through ${leaked.map((c) => c.name).join(', ')}`);
+      return 'emails and birth dates masked';
+    },
+  },
+  {
+    id: 'shared',
+    title: 'One server for the team',
+    caption: 'Everyone connects to one shared server with their own token, and the audit log names them',
+    profile: 'shared',
+    prompt: 'Which dashboards and collections do we have in Metabase? Keep it short.',
+    check(run) {
+      const ok = run.calls.filter((c) => !c.isError);
+      expect(ok.length > 0, `no successful tool call (calls: ${run.calls.map((c) => c.name).join(', ') || 'none'})`);
+      const events = readAudit('shared');
+      const user = HTTP_PROFILES.shared.user;
+      expect(events.length > 0, 'the shared server wrote no audit events');
+      expect(events.every((e) => e.actor === user), `audit events not all stamped actor=${user}: ${[...new Set(events.map((e) => e.actor))].join(', ')}`);
+      return `${events.length} audit events, actor=${user}`;
+    },
+    logShot() {
+      const events = readAudit('shared').slice(-8);
+      const { users } = HTTP_PROFILES.shared;
+      return {
+        heading: `audit.log  ·  MCP_TRANSPORT=http  MCP_AUTH_TOKENS=${users.map((u) => `${u}:…`).join(',')}`,
+        seconds: 6,
+        lines: events.map((e) => [
+          [`${String(e.timestamp).slice(11, 19)}  `, '#71717a'],
+          [`actor=${e.actor}  `.padEnd(14), '#a78bfa'],
+          [`${e.action}`.padEnd(24), '#e4e4e7'],
+          [`${e.result}`.padEnd(9), e.result === 'success' ? '#4ade80' : '#f87171'],
+          [`risk=${e.riskLevel}`, '#71717a'],
+        ]),
+      };
     },
   },
 ];

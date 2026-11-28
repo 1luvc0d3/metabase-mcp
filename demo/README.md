@@ -60,5 +60,9 @@ Useful flags:
   stopped changing. If a scene prints "Claude may still have been working", raise its `maxSeconds`.
 - Scenarios that create objects (the workflow scene) delete them first, so re-runs don't show
   duplicates. Use a fresh container for the take you publish anyway.
+- The `shared` scene runs the server over HTTP, the way a team runs it. Profiles in
+  `HTTP_PROFILES` (`lib.mjs`) get a bearer token per person from setup, and verify and record
+  start the server on its port (3101) for that scene only, with an empty audit log, so the log card
+  after the take shows just that run. Binding the port needs a shell that allows local listening.
 - `demo/.out/` is gitignored. It holds the throwaway instance's API key and admin session (files
   are `0600`), so point the pipeline only at a disposable Metabase.
