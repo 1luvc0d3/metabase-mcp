@@ -100,6 +100,7 @@ export class ColumnRedactor {
     this.scrubMetadata(data.cols);
     this.scrubMetadata(data.results_metadata);
 
+    result.redaction = { columns, mode: this.mode };
     this.onRedact?.({ columns, cells, mode: this.mode });
     return result;
   }
