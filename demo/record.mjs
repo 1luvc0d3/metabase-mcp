@@ -21,7 +21,7 @@ import { chmodSync, existsSync, readFileSync, readdirSync, realpathSync, writeFi
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scenarios } from './scenarios.mjs';
-import { claudeArgs, ensureDir, loadState, outDir, parseArgs, run, stageDir, withProfileServer, writePrivate } from './lib.mjs';
+import { claudeArgs, ensureDir, loadState, onPath, outDir, parseArgs, run, stageDir, withProfileServer, writePrivate } from './lib.mjs';
 import { readEvents, soundtrack } from './audio.mjs';
 import {
   BOX, FPS, H, VERTICAL, W, backdropLoop, boxMask, calloutStill, captionStill, compositeTake, crossfade, hookCard, introCard,
@@ -440,10 +440,7 @@ async function shorts(browser, paths) {
 
 async function main() {
   for (const tool of ['vhs', 'ttyd', 'ffmpeg', 'ffprobe']) {
-    // The name goes in as a positional argument, never into the shell string.
-    await run('sh', ['-c', 'command -v "$1"', 'sh', tool]).catch(() => {
-      throw new Error(`${tool} not found on PATH (macOS: brew install vhs ffmpeg)`);
-    });
+    if (!onPath(tool)) throw new Error(`${tool} not found on PATH (macOS: brew install vhs ffmpeg)`);
   }
   loadState();
   // --rebuild (alias --retrim): re-cut the existing raw takes and redo all graphics, no recording.
