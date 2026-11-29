@@ -10,7 +10,7 @@
 //                         `run` = { initTools, calls: [{ name, input, result, isError }], text }
 //                         Checks look at tool calls and results, never at Claude's wording,
 //                         which changes from run to run.
-//   browserShot         – optional: after the take, record this Metabase page in the browser
+//   browserShot(state)  – optional: after the take, film these Metabase pages (see recordBrowser)
 //   logShot(state)      – optional: after the take, show { heading, lines, takeaway } as an animated log card
 //   callout             – optional: replaces the caption once Claude is done; say what the server
 //                         does (config facts), never what this particular take showed
@@ -53,7 +53,7 @@ export const scenarios = [
     title: 'Build a dashboard',
     caption: 'One workflow call: create a chart, a dashboard, and wire them together',
     callout: 'Card, dashboard and layout created in a single run_workflow call',
-    browserCallout: 'The dashboard Claude just built, live in Metabase',
+    browserCallout: 'The dashboard and chart Claude just built, live in Metabase',
     hook: 'Built.',
     hookFrom: 'browser',
     hookOrder: 1,
@@ -81,9 +81,14 @@ export const scenarios = [
       expect(result.row_count > 0, "the card's query returns no rows");
       return `dashboard ${dash.id}, card returns ${result.row_count} rows`;
     },
+    // The dashboard, pushing in on the card, then the chart itself full size with a tooltip.
     browserShot: async (state) => {
       const [dash] = await findByName(state, 'dashboard', 'Growth');
-      return dash && `/dashboard/${dash.id}`;
+      const [card] = await findByName(state, 'card', 'Orders per Month');
+      return [
+        dash && { path: `/dashboard/${dash.id}`, seconds: 2.4, focus: '.react-grid-item', zoom: 1.9 },
+        card && { path: `/question/${card.id}`, seconds: 4.6, zoom: 1, hover: 'peak' },
+      ].filter(Boolean);
     },
   },
   {

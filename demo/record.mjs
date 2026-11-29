@@ -17,7 +17,7 @@
 // Output: demo/.out/clips/*.mp4 and demo/.out/metabase-mcp-demo.mp4. Every take is a live model
 // run, so watch the result before publishing and re-take any scene that went sideways.
 
-import { chmodSync, existsSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scenarios } from './scenarios.mjs';
@@ -200,46 +200,91 @@ async function launchBrowser() {
   return chromium.launch();
 }
 
-/** Record a Metabase page, logged in with the demo admin session. */
+/**
+ * Film Metabase pages, logged in with the demo admin session. scenario.browserShot(state) returns
+ * a list of shots: { path, seconds, focus?, zoom?, hover? }. Each page is captured as a still at
+ * 2x pixel density (crisp when scaled into the stage box) and animated with a slow camera move:
+ * `focus` (a CSS selector) pushes in to `zoom` on that element, `hover` ('peak', or { x, y } as
+ * fractions of the page) adds a second still with the mouse there, so the chart's tooltip pops up.
+ */
+/**
+ * The highest data point on a Metabase line chart, in page coordinates: the series dots are small
+ * round SVG paths below the page header. Hovering a dot shows its tooltip.
+ */
+async function chartPeak(page) {
+  const peak = await page.evaluate((minY) => {
+    const dots = [...document.querySelectorAll('svg path')]
+      .map((e) => e.getBoundingClientRect())
+      .filter((r) => r.width > 4 && r.width < 14 && Math.abs(r.width - r.height) < 1 && r.y > minY);
+    dots.sort((a, b) => a.y - b.y);
+    return dots[0] && { x: dots[0].x + dots[0].width / 2, y: dots[0].y + dots[0].height / 2 };
+  }, BOX.h * 0.2);
+  return peak ?? { x: BOX.w * 0.7, y: BOX.h * 0.3 };
+}
+
 async function recordBrowser(scenario, browser) {
   const state = loadState();
-  const path = await scenario.browserShot(state);
-  if (!path) {
+  const shots = await scenario.browserShot(state);
+  if (!shots?.length) {
     console.warn(`  ${scenario.id}: nothing to show in the browser, skipping`);
     return null;
   }
-  console.log(`● ${scenario.id}: recording Metabase ${path}…`);
-  const videoDir = ensureDir(join(workDir, `browser-${scenario.id}`));
-  rmSync(videoDir, { recursive: true, force: true });
-  const context = await browser.newContext({
-    viewport: { width: W, height: H },
-    recordVideo: { dir: videoDir, size: { width: W, height: H } },
-  });
+  console.log(`● ${scenario.id}: filming Metabase ${shots.map((s) => s.path).join(', ')}…`);
+  const context = await browser.newContext({ viewport: { width: BOX.w, height: BOX.h }, deviceScaleFactor: 2 });
   const { hostname } = new URL(state.metabaseUrl);
   await context.addCookies([{ name: 'metabase.SESSION', value: state.session, domain: hostname, path: '/', httpOnly: true }]);
   const page = await context.newPage();
-  await page.goto(`${state.metabaseUrl}${path}`, { waitUntil: 'networkidle' });
-  // Let the chart draw, then hold on it.
-  await page.waitForTimeout(6000);
-  // Zoom onto the first dashboard card (plus the dashboard title above it): on a 1080p page a
-  // single card is a small tile surrounded by empty space.
-  const card = await page.locator('.react-grid-item').first().boundingBox().catch(() => null);
-  const video = page.video();
-  await context.close();
-  const webm = await video.path();
-  const clip = browserTakePath(scenario);
-  const pre = [];
-  if (card) {
-    const pad = 40;
-    const x = Math.max(0, Math.floor(card.x - pad));
-    const y = Math.max(0, Math.floor(card.y - 110)); // include the dashboard title
-    const w = Math.min(W - x, Math.ceil(card.width + 2 * pad));
-    const h = Math.min(H - y, Math.ceil(card.y + card.height + pad - y));
-    pre.push(`crop=${w - (w % 2)}:${h - (h % 2)}:${x}:${y}`);
+  const segments = [];
+  try {
+    for (const [i, shot] of shots.entries()) {
+      await page.goto(`${state.metabaseUrl}${shot.path}`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(3000); // let the chart draw
+      await page.keyboard.press('Escape'); // dismiss first-visit tips
+      await page.mouse.move(BOX.w - 5, BOX.h - 5);
+      await page.waitForTimeout(600);
+      const png = join(workDir, `${scenario.id}-shot${i}.png`);
+      await page.screenshot({ path: png });
+      let center = { x: 0.5, y: 0.5 };
+      if (shot.focus) {
+        const box = await page.locator(shot.focus).first().boundingBox().catch(() => null);
+        if (box) center = { x: (box.x + box.width / 2) / BOX.w, y: (box.y + box.height / 2) / BOX.h };
+      }
+      const zoom = shot.zoom ?? 1.05;
+      if (shot.hover) {
+        // Half the time without the tooltip, then the mouse lands on a point and it appears.
+        const half = (shot.seconds ?? 5) / 2;
+        segments.push({ png, seconds: half, z0: 1, z1: 1 + (zoom - 1) / 2, center });
+        const target = shot.hover === 'peak' ? await chartPeak(page) : { x: shot.hover.x * BOX.w, y: shot.hover.y * BOX.h };
+        await page.mouse.move(BOX.w / 2, BOX.h / 2);
+        await page.mouse.move(target.x, target.y, { steps: 10 });
+        await page.waitForTimeout(800);
+        const hovered = join(workDir, `${scenario.id}-shot${i}-hover.png`);
+        await page.screenshot({ path: hovered });
+        segments.push({ png: hovered, seconds: half, z0: 1 + (zoom - 1) / 2, z1: zoom, center });
+      } else {
+        segments.push({ png, seconds: shot.seconds ?? 3, z0: 1, z1: zoom, center });
+      }
+    }
+  } finally {
+    await context.close();
   }
-  // Trim the blank first second of page load. Kept unscaled; the stage fits it into the box.
-  const vf = [...pre, `fps=${FPS}`, 'format=yuv420p'].join(',');
-  await run('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '1', '-i', webm, '-vf', vf, '-c:v', 'libx264', '-crf', '16', '-an', clip]);
+  // Each still becomes a clip with an eased push-in, then the clips cross-fade.
+  const parts = [];
+  for (const [i, seg] of segments.entries()) {
+    const part = join(workDir, `${scenario.id}-browser-part${i}.mp4`);
+    const n = Math.round(seg.seconds * FPS);
+    const z = `(${seg.z0}+(${seg.z1 - seg.z0})*(1-pow(1-on/${n},2)))`;
+    const x = `max(0,min(iw-iw/${z},iw*${seg.center.x.toFixed(4)}-iw/${z}/2))`;
+    const y = `max(0,min(ih-ih/${z},ih*${seg.center.y.toFixed(4)}-ih/${z}/2))`;
+    await run('ffmpeg', [
+      '-y', '-loglevel', 'error', '-loop', '1', '-framerate', String(FPS), '-t', seg.seconds.toFixed(2), '-i', seg.png,
+      '-vf', `zoompan=z='${z}':x='${x}':y='${y}':d=1:s=${BOX.w}x${BOX.h}:fps=${FPS},format=yuv420p`,
+      '-frames:v', String(n), '-c:v', 'libx264', '-crf', '14', '-an', part,
+    ]);
+    parts.push({ file: part, transition: 'fade' });
+  }
+  const clip = browserTakePath(scenario);
+  await crossfade(parts, clip, { fade: 0.35 });
   return clip;
 }
 
@@ -279,7 +324,7 @@ async function composeScenario(s, browser, paths) {
     const callout = s.browserCallout && (await calloutStill(browser, s.browserCallout, join(workDir, `${s.id}-browser-callout.png`)));
     await compositeTake({
       take: browserTakePath(s), out: join(clipsDir, `${s.order}-${s.id}-2browser.mp4`), ...paths, caption, callout,
-      calloutAt: 1.2, padColor: '#f9fbfc',
+      calloutAt: 2.5, padColor: '#ffffff',
     });
   }
 }
@@ -365,7 +410,7 @@ async function main() {
         } else if (!opts['skip-terminal']) {
           await recordTerminal(s);
         }
-        if (s.browserShot && !rebuild && !opts['skip-browser']) await recordBrowser(s, browser);
+        if (s.browserShot && !opts['skip-browser']) await recordBrowser(s, browser);
         await composeScenario(s, browser, paths);
         if (s.logShot) await logCard(s, browser);
       }

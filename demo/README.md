@@ -17,6 +17,8 @@ then tests it through the model, and `record` films it.
 
 - Docker, Node 22.12+, and Claude Code logged in (`claude`). The pipeline uses your login.
 - Recording: `brew install vhs ffmpeg` (VHS brings `ttyd`) and `npx playwright install chromium`.
+- Browser shots are 2x stills of each Metabase page (crisp at any size) with a slow camera move;
+  a `hover: 'peak'` shot also hovers the highest point of a line chart so its tooltip shows.
 
 ## Run it
 
