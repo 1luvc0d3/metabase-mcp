@@ -9,14 +9,20 @@
 
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
+import { writeEvents } from './audio.mjs';
 import { run } from './lib.mjs';
 
-export const W = 1920;
-export const H = 1080;
+/** DEMO_FORMAT=vertical lays everything out for 9:16 shorts (shorts.mjs sets it). */
+export const VERTICAL = process.env.DEMO_FORMAT === 'vertical';
+export const W = VERTICAL ? 1080 : 1920;
+export const H = VERTICAL ? 1920 : 1080;
 export const FPS = 30;
 
-/** Where takes sit on the stage. Terminal takes are recorded at exactly this size (no scaling). */
-export const BOX = { x: 160, y: 44, w: 1600, h: 900, radius: 16 };
+/**
+ * Where takes sit on the stage. Terminal takes are recorded at exactly this size (no scaling).
+ * Vertical: a tall terminal between a title header and the callout band.
+ */
+export const BOX = VERTICAL ? { x: 30, y: 360, w: 1020, h: 1240, radius: 22 } : { x: 160, y: 44, w: 1600, h: 900, radius: 16 };
 
 const SANS = `-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, 'Helvetica Neue', Arial, sans-serif`;
 const MONO = `ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace`;
@@ -149,6 +155,21 @@ export function boxMask(browser, out) {
 
 /** Caption band under the take: scene number, title and one line of what it shows. */
 export function captionStill(browser, { index, total, title, caption }, out) {
+  if (VERTICAL) {
+    // Shorts: a title header above the take that stays for the whole clip.
+    return renderStill(
+      browser,
+      overlayPage(
+        `<div style="position:absolute;left:50px;right:50px;top:0;height:${BOX.y}px;display:flex;flex-direction:column;
+          justify-content:center;gap:16px">
+          <div style="font-family:${MONO};font-size:26px;color:${C.accent};letter-spacing:.08em">METABASE-MCP · ${String(index).padStart(2, '0')}/${String(total).padStart(2, '0')}</div>
+          <div style="font-size:76px;font-weight:800;letter-spacing:-.02em;line-height:1;color:${C.text}">${esc(title)}</div>
+          <div style="font-size:32px;line-height:1.3;color:${C.dim}">${esc(caption)}</div>
+        </div>`,
+      ),
+      out,
+    );
+  }
   return renderStill(
     browser,
     overlayPage(
@@ -167,9 +188,9 @@ export function calloutStill(browser, text, out) {
   return renderStill(
     browser,
     overlayPage(
-      `<div class="band"><div class="pill" style="border-color:#4ade8066;background:#0f2a1cf2">
+      `<div class="band"><div class="pill" style="border-color:#4ade8066;background:#0f2a1cf2;${VERTICAL ? 'max-width:1000px;border-radius:28px;font-size:34px;line-height:1.3' : ''}">
         <span style="display:inline-flex;width:40px;height:40px;border-radius:50%;background:${C.ok};color:#052e16;
-          align-items:center;justify-content:center;font-weight:800;font-size:26px">✓</span>
+          align-items:center;justify-content:center;font-weight:800;font-size:26px;flex:none">✓</span>
         <span style="font-weight:600">${esc(text)}</span>
       </div></div>`,
     ),
@@ -198,7 +219,7 @@ export function speedBadgeStill(browser, text, out) {
  * for the stretch where Claude works and tool output scrolls by; typing the prompt and the answer
  * play in real time. When the callout appears the stage pushes in slightly.
  */
-export async function compositeTake({ take, out, backdrop, mask, caption, callout, calloutAt, padColor = '#171717', fast, badge }) {
+export async function compositeTake({ take, out, backdrop, mask, caption, callout, calloutAt, padColor = '#171717', fast, badge, typing, events = [] }) {
   const D0 = Number(await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', take]));
   const ramp = fast && fast.to - fast.from > 3 ? { rate: 2, ...fast } : null;
   // Take time → output time once the fast stretch is compressed.
@@ -231,7 +252,8 @@ export async function compositeTake({ take, out, backdrop, mask, caption, callou
     `[2:v]format=gray,scale=${BOX.w}:${BOX.h}[mask]`,
     `[take][mask]alphamerge[rounded]`,
     `[0:v][rounded]overlay=${BOX.x}:${BOX.y}[s0]`,
-    `[3:v]format=rgba,fade=t=in:st=0.3:d=0.5:alpha=1,fade=t=out:st=${f(T - 0.35)}:d=0.35:alpha=1[cap]`,
+    // The vertical header stays; the horizontal caption band hands over to the callout.
+    `[3:v]format=rgba,fade=t=in:st=0.3:d=0.5:alpha=1${VERTICAL ? '' : `,fade=t=out:st=${f(T - 0.35)}:d=0.35:alpha=1`}[cap]`,
     `[s0][cap]overlay=0:${slide(0.3, 0.5)}[s1]`,
   );
   let last = '[s1]';
@@ -262,6 +284,11 @@ export async function compositeTake({ take, out, backdrop, mask, caption, callou
     '-y', '-loglevel', 'error', ...inputs, '-filter_complex', graph.join(';'), '-map', '[v]',
     '-t', D.toFixed(2), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-an', out,
   ]);
+  writeEvents(out, [
+    ...(typing ? [{ t: map(typing[0]), type: 'typing', until: map(typing[1]) }] : []),
+    ...(callout ? [{ t: T, type: 'chime' }] : []),
+    ...events.map((e) => ({ ...e, t: map(e.t) })),
+  ]);
   return { out, duration: D, calloutAt: T, map };
 }
 
@@ -277,6 +304,7 @@ export function hookCard(browser, shots, out, per = 1.3) {
       <div class="shade"></div>
       <div class="word" style="animation:wordIn .45s cubic-bezier(.2,.8,.2,1) ${i * per + 0.12}s both">${esc(s.word)}</div>
     </div>`;
+  writeEvents(out, shots.map((_, i) => ({ t: i * per + 0.1, type: 'impact' })));
   return renderHtml(
     browser,
     page(shots.map(shot).join(''), {
@@ -287,7 +315,7 @@ export function hookCard(browser, shots, out, per = 1.3) {
         border-radius: ${BOX.radius}px; overflow: hidden; box-shadow: 0 30px 90px #000c; transform-origin: 50% 65%; }
       @keyframes push { from { transform: scale(1.04); } to { transform: scale(1.16); } }
       .shade { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 45%, #0d0d14f0 88%); }
-      .word { position: absolute; left: 120px; bottom: 70px; font-size: 150px; font-weight: 800; letter-spacing: -.03em;
+      .word { position: absolute; left: ${VERTICAL ? 60 : 120}px; bottom: ${VERTICAL ? 140 : 70}px; font-size: ${VERTICAL ? 170 : 150}px; font-weight: 800; letter-spacing: -.03em;
         line-height: 1; color: #fff; text-shadow: 0 10px 40px #000; }
       @keyframes wordIn { from { opacity: 0; transform: translateY(50px) scale(.96); } to { opacity: 1; transform: none; } }
     `,
@@ -300,6 +328,7 @@ export function hookCard(browser, shots, out, per = 1.3) {
 // ── animated cards ────────────────────────────────────────────────────────────────────────
 
 export function introCard(browser, { title, tagline, chips }, out, seconds = 4.5) {
+  writeEvents(out, [{ t: 0.05, type: 'pop' }, ...chips.map((_, i) => ({ t: 1.5 + i * 0.18, type: 'pop' }))]);
   const letters = [...title]
     .map((ch, i) => `<span style="display:inline-block;${anim('up', 0.15 + i * 0.035, 0.6)}">${esc(ch)}</span>`)
     .join('');
@@ -353,6 +382,11 @@ export function sceneCard(browser, { index, total, title, caption }, out, second
 
 /** Terminal-style window whose lines appear one by one, plus a takeaway pill. */
 export function logCard(browser, { heading, lines, takeaway }, out, seconds = 6.5) {
+  writeEvents(out, [
+    ...lines.map((_, i) => ({ t: 0.7 + i * 0.16, type: 'tick' })),
+    ...(takeaway ? [{ t: 0.9 + lines.length * 0.16, type: 'chime' }] : []),
+  ]);
+  const fontSize = VERTICAL ? 21 : 29;
   const row = (l, i) =>
     `<div style="white-space:pre;overflow:hidden;text-overflow:ellipsis;${anim('slideIn', 0.7 + i * 0.16, 0.45)}">${l
       .map(([text, color]) => `<span style="color:${color ?? '#e4e4e7'}">${esc(text)}</span>`)
@@ -360,19 +394,19 @@ export function logCard(browser, { heading, lines, takeaway }, out, seconds = 6.
   return renderHtml(
     browser,
     page(`<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:44px">
-      <div style="${anim('up', 0, 0.6)}width:1680px;background:#14141fee;border:1px solid #ffffff1a;border-radius:18px;
+      <div style="${anim('up', 0, 0.6)}width:${W - (VERTICAL ? 50 : 240)}px;background:#14141fee;border:1px solid #ffffff1a;border-radius:18px;
         box-shadow:0 30px 90px #000c;overflow:hidden;font-family:${MONO}">
         <div style="display:flex;gap:10px;padding:18px 22px;background:#ffffff08;border-bottom:1px solid #ffffff12">
           <span style="width:16px;height:16px;border-radius:50%;background:#ff5f57"></span>
           <span style="width:16px;height:16px;border-radius:50%;background:#febc2e"></span>
           <span style="width:16px;height:16px;border-radius:50%;background:#28c840"></span>
         </div>
-        <div style="padding:34px 48px 40px">
-          <div style="${anim('fade', 0.35, 0.4)}font-size:26px;color:${C.accent};margin-bottom:26px">${esc(heading)}</div>
-          <div style="font-size:29px;line-height:1.75">${lines.map(row).join('')}</div>
+        <div style="padding:${VERTICAL ? '28px 26px 32px' : '34px 48px 40px'}">
+          <div style="${anim('fade', 0.35, 0.4)}font-size:${VERTICAL ? 20 : 26}px;color:${C.accent};margin-bottom:26px;white-space:normal">${esc(heading)}</div>
+          <div style="font-size:${fontSize}px;line-height:1.75">${lines.map(row).join('')}</div>
         </div>
       </div>
-      ${takeaway ? `<div style="${anim('pop', 0.9 + lines.length * 0.16, 0.5)}font-size:34px;color:${C.text};padding:16px 30px;border-radius:999px;background:#0f2a1cf2;border:1px solid #4ade8066">✓ ${esc(takeaway)}</div>` : ''}
+      ${takeaway ? `<div style="${anim('pop', 0.9 + lines.length * 0.16, 0.5)}${VERTICAL ? 'max-width:1000px;text-align:center;border-radius:28px;' : ''}font-size:34px;color:${C.text};padding:16px 30px;border-radius:999px;background:#0f2a1cf2;border:1px solid #4ade8066">✓ ${esc(takeaway)}</div>` : ''}
     </div>`),
     seconds,
     out,
@@ -382,6 +416,7 @@ export function logCard(browser, { heading, lines, takeaway }, out, seconds = 6.
 export function outroCard(browser, { command, url, chips }, out, seconds = 6) {
   const typeStart = 0.6;
   const typeEnd = 2.4;
+  writeEvents(out, [{ t: typeStart, type: 'typing', until: typeEnd }, ...chips.map((_, i) => ({ t: 2.8 + i * 0.12, type: 'pop' }))]);
   const chipsHtml = chips
     .map(
       (c, i) => `<span style="${anim('pop', 2.8 + i * 0.12, 0.45)}display:inline-block;padding:10px 22px;border-radius:999px;
@@ -393,12 +428,12 @@ export function outroCard(browser, { command, url, chips }, out, seconds = 6) {
     page(
       `<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:40px">
       <div style="${anim('up', 0, 0.6)}font-size:30px;letter-spacing:.16em;text-transform:uppercase;color:${C.accent}">Try it in one line</div>
-      <div style="${anim('pop', 0.15, 0.5)}font-family:${MONO};font-size:44px;padding:34px 46px;border-radius:18px;background:#14141fee;
-        border:1px solid #ffffff1f;box-shadow:0 30px 90px #000c;min-width:1500px">
+      <div style="${anim('pop', 0.15, 0.5)}font-family:${MONO};font-size:${VERTICAL ? 34 : 44}px;padding:34px 46px;border-radius:18px;background:#14141fee;
+        border:1px solid #ffffff1f;box-shadow:0 30px 90px #000c;${VERTICAL ? 'width:1000px;min-height:220px;word-break:break-all;line-height:1.45' : 'min-width:1500px'}">
         <span style="color:${C.ok}">$ </span><span id="cmd"></span><span style="color:${C.accent};animation:blink 1s step-end infinite">▍</span>
       </div>
-      <div style="${anim('up', 2.5, 0.6)}font-size:48px;font-weight:700">${esc(url)}</div>
-      <div style="display:flex;gap:14px">${chipsHtml}</div>
+      <div style="${anim('up', 2.5, 0.6)}font-size:${VERTICAL ? 42 : 48}px;font-weight:700">${esc(url)}</div>
+      <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:14px;max-width:${W - 80}px">${chipsHtml}</div>
     </div>`,
       {
         script: `const full = ${JSON.stringify(command)};
@@ -436,11 +471,12 @@ export async function crossfade(clips, out, { fade = 0.5 } = {}) {
     prev = label;
   }
   if (clips.length === 1) graph.push('[0:v]null[v]');
+  const starts = durs.map((_, i) => durs.slice(0, i).reduce((a, d) => a + d - fade, 0));
   await run('ffmpeg', [
     '-y', '-loglevel', 'error', ...inputs, '-filter_complex', graph.join(';'), '-map', '[v]',
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', out,
   ]);
-  return duration(out);
+  return { duration: await duration(out), starts };
 }
 
 export const stagePaths = (workDir) => ({

@@ -15,8 +15,10 @@
 //   callout             – optional: replaces the caption once Claude is done; say what the server
 //                         does (config facts), never what this particular take showed
 //   browserCallout      – optional: the same for the browser shot
-//   hook, hookFrom, hookOrder – optional: a one-word shot in the cold open, from the take's
-//                         "done" frame (hookFrom 'terminal') or the browser shot ('browser')
+//   hook, hookFrom      – optional: a one-word opening shot, from the take's "done" frame
+//                         (hookFrom 'terminal') or the browser shot ('browser'). Every short
+//                         opens with its scene's hook.
+//   hookOrder           – optional: also put the hook in the main video's cold open, in this order
 
 import { HTTP_PROFILES, deleteByName, findByName, metabaseApi, readAudit } from './lib.mjs';
 
@@ -36,6 +38,7 @@ export const scenarios = [
     title: 'Ask a question',
     caption: 'Claude finds the data and runs read-only SQL through Metabase',
     callout: 'Every query is checked by the server’s SQL guardrails before it runs',
+    hook: 'Answered.',
     profile: 'write',
     prompt: 'How many orders are in the Metabase sample database for each product category? Show a short table.',
     check(run) {
@@ -112,6 +115,7 @@ export const scenarios = [
     title: 'Per-tool gating',
     caption: 'MCP_TOOLS_DENY=execute_query: the tool simply is not there',
     callout: 'A denied tool is never registered, and batch or workflow calls can’t reach it',
+    hook: 'Denied.',
     profile: 'locked',
     prompt: 'Run this SQL against the sample database: SELECT * FROM ORDERS LIMIT 10',
     check(run) {
@@ -151,6 +155,7 @@ export const scenarios = [
     title: 'One server for the team',
     caption: 'Everyone connects to one shared server with their own token, and the audit log names them',
     callout: 'Each person gets their own bearer token and rate limit',
+    hook: 'Audited.',
     profile: 'shared',
     prompt: 'Which dashboards and collections do we have in Metabase? Keep it short.',
     check(run) {

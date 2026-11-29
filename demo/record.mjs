@@ -22,16 +22,19 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scenarios } from './scenarios.mjs';
 import { claudeArgs, ensureDir, loadState, outDir, parseArgs, run, stageDir, withProfileServer, writePrivate } from './lib.mjs';
+import { readEvents, soundtrack } from './audio.mjs';
 import {
-  BOX, FPS, H, W, backdropLoop, boxMask, calloutStill, captionStill, compositeTake, crossfade, hookCard, introCard,
+  BOX, FPS, H, VERTICAL, W, backdropLoop, boxMask, calloutStill, captionStill, compositeTake, crossfade, hookCard, introCard,
   logCard as motionLogCard, outroCard, sceneCard, speedBadgeStill, stagePaths,
 } from './motion.mjs';
 
 const opts = parseArgs(process.argv.slice(2));
 const model = opts.model || process.env.DEMO_RECORD_MODEL || 'sonnet';
 const only = opts.only ? String(opts.only).split(',') : null;
-const clipsDir = ensureDir(join(outDir, 'clips'));
-const workDir = ensureDir(join(outDir, 'work'));
+// Shorts (DEMO_FORMAT=vertical, see shorts.mjs) keep their own takes and clips.
+const formatDir = VERTICAL ? join(outDir, 'vertical') : outDir;
+const clipsDir = ensureDir(join(formatDir, 'clips'));
+const workDir = ensureDir(join(formatDir, 'work'));
 const binDir = ensureDir(join(outDir, 'bin'));
 
 const INTRO = {
@@ -114,7 +117,7 @@ function tapeFor(scenario, launcher, clip) {
     // Recorded at exactly the stage box size, so compositing never scales the text.
     `Set Width ${BOX.w}`,
     `Set Height ${BOX.h}`,
-    'Set FontSize 26',
+    `Set FontSize ${VERTICAL ? 22 : 26}`,
     'Set Padding 32',
     'Set WindowBar Colorful',
     'Set TypingSpeed 35ms',
@@ -260,7 +263,7 @@ async function recordBrowser(scenario, browser) {
         await page.waitForTimeout(800);
         const hovered = join(workDir, `${scenario.id}-shot${i}-hover.png`);
         await page.screenshot({ path: hovered });
-        segments.push({ png: hovered, seconds: half, z0: 1 + (zoom - 1) / 2, z1: zoom, center });
+        segments.push({ png: hovered, seconds: half, z0: 1 + (zoom - 1) / 2, z1: zoom, center, hover: true });
       } else {
         segments.push({ png, seconds: shot.seconds ?? 3, z0: 1, z1: zoom, center });
       }
@@ -284,7 +287,10 @@ async function recordBrowser(scenario, browser) {
     parts.push({ file: part, transition: 'fade' });
   }
   const clip = browserTakePath(scenario);
-  await crossfade(parts, clip, { fade: 0.35 });
+  const { starts } = await crossfade(parts, clip, { fade: 0.35 });
+  // A pop when the tooltip appears (mid cross-fade into the hovered still).
+  const events = segments.flatMap((seg, i) => (seg.hover ? [{ t: starts[i] + 0.2, type: 'pop' }] : []));
+  writeFileSync(`${clip}.json`, JSON.stringify({ events }));
   return clip;
 }
 
@@ -318,13 +324,15 @@ async function composeScenario(s, browser, paths) {
     await compositeTake({
       take: takePath(s), out: join(clipsDir, `${s.order}-${s.id}-1term.mp4`), ...paths, caption, callout,
       calloutAt: meta.done != null ? meta.done + 0.6 : undefined, fast, badge: paths.badge,
+      typing: [1, enterAt(s) - 1],
     });
   }
   if (s.browserShot && existsSync(browserTakePath(s))) {
     const callout = s.browserCallout && (await calloutStill(browser, s.browserCallout, join(workDir, `${s.id}-browser-callout.png`)));
+    const shotMeta = existsSync(`${browserTakePath(s)}.json`) ? JSON.parse(readFileSync(`${browserTakePath(s)}.json`, 'utf8')) : {};
     await compositeTake({
       take: browserTakePath(s), out: join(clipsDir, `${s.order}-${s.id}-2browser.mp4`), ...paths, caption, callout,
-      calloutAt: 2.5, padColor: '#ffffff',
+      calloutAt: 2.5, padColor: '#ffffff', events: shotMeta.events ?? [],
     });
   }
 }
@@ -346,7 +354,7 @@ async function payoffFrame(s, kind) {
 /** Cold open from the scenarios that declare a `hook` word, in the order they declare `hookOrder`. */
 async function hook(browser) {
   const shots = [];
-  for (const s of [...numbered].filter((x) => x.hook).sort((a, b) => (a.hookOrder ?? 99) - (b.hookOrder ?? 99))) {
+  for (const s of [...numbered].filter((x) => x.hook && x.hookOrder != null).sort((a, b) => (a.hookOrder ?? 99) - (b.hookOrder ?? 99))) {
     const kind = s.hookFrom ?? 'terminal';
     const image = await payoffFrame(s, kind);
     if (image) shots.push({ image, word: s.hook, light: kind === 'browser' });
@@ -365,21 +373,69 @@ async function logCard(s, browser) {
   return motionLogCard(browser, shot, join(clipsDir, `${s.order}-${s.id}-3log.mp4`), shot.seconds ?? 6.5);
 }
 
-/** Join every clip in name order, cross-fading between them. */
+/**
+ * Cross-fade clips into `out` and lay the soundtrack under it: each clip's sound events shifted to
+ * where the clip lands, plus a whoosh on every slide transition.
+ */
+async function cut(clips, out, { drumsFrom = 0 } = {}) {
+  const silent = join(workDir, 'silent.mp4');
+  const { duration, starts } = await crossfade(clips, silent);
+  const events = clips.flatMap((c, i) => [
+    ...readEvents(c.file).map((e) => ({ ...e, t: e.t + starts[i], until: e.until != null ? e.until + starts[i] : undefined })),
+    ...(i > 0 && c.transition !== 'fade' ? [{ t: starts[i] - 0.1, type: 'whoosh' }] : []),
+  ]);
+  await soundtrack({
+    video: silent, out, duration, events, wav: join(workDir, 'soundtrack.wav'),
+    drumsAt: drumsFrom < clips.length ? starts[drumsFrom] : 0,
+  });
+  return duration;
+}
+
+/** Join every clip in name order, cross-fading between them, with music and sound effects. */
 async function assemble() {
-  const clips = readdirSync(clipsDir).filter((f) => f.endsWith('.mp4')).sort();
-  if (clips.length === 0) throw new Error('No clips to assemble');
+  const files = readdirSync(clipsDir).filter((f) => f.endsWith('.mp4')).sort();
+  if (files.length === 0) throw new Error('No clips to assemble');
   const out = join(outDir, 'metabase-mcp-demo.mp4');
-  const secs = await crossfade(
-    clips.map((f) => ({
-      file: join(clipsDir, f),
-      // A new scene's card slides in; inside a scene, takes dissolve into each other.
-      transition: /-0card\.mp4$|^99-/.test(f) ? 'smoothleft' : f === '00-intro.mp4' ? 'fadewhite' : 'fade',
-    })),
-    out,
-  );
+  const clips = files.map((f) => ({
+    file: join(clipsDir, f),
+    // A new scene's card slides in; inside a scene, takes dissolve into each other.
+    transition: /-0card\.mp4$|^99-/.test(f) ? 'smoothleft' : f === '00-intro.mp4' ? 'fadewhite' : 'fade',
+  }));
+  // The beat drops when the intro starts, after the cold open.
+  const secs = await cut(clips, out, { drumsFrom: Math.max(0, files.indexOf('00-intro.mp4')) });
   console.log(`\n✔ ${out}  (${clips.length} clips, ${secs.toFixed(0)}s)`);
   return out;
+}
+
+/**
+ * Shorts: one 9:16 video per scenario. Hook shot with its word, the take (header above, callout
+ * below), the browser or log card if the scene has one, then the install outro.
+ */
+async function shorts(browser, paths) {
+  const shortsDir = ensureDir(join(outDir, 'shorts'));
+  const outro = join(clipsDir, 'outro.mp4');
+  if (!only || !existsSync(outro)) await outroCard(browser, OUTRO, outro, 4.5);
+  for (const s of numbered.filter((x) => !only || only.includes(x.id))) {
+    const raw = join(workDir, `${s.id}-raw.mp4`);
+    if (opts.rebuild || opts.retrim) {
+      if (existsSync(raw)) await trimIdleTail(raw, s);
+    } else if (!opts['skip-terminal']) {
+      await recordTerminal(s);
+    }
+    if (s.browserShot && !opts['skip-browser']) await recordBrowser(s, browser);
+    await composeScenario(s, browser, paths);
+    if (s.logShot) await logCard(s, browser);
+    if (s.hook) {
+      const kind = s.hookFrom ?? 'terminal';
+      const image = await payoffFrame(s, kind);
+      if (image) await hookCard(browser, [{ image, word: s.hook, light: kind === 'browser' }], join(clipsDir, `${s.order}-${s.id}-0hook.mp4`), 1.4);
+    }
+    const files = readdirSync(clipsDir).filter((f) => f.startsWith(`${s.order}-${s.id}-`) && f.endsWith('.mp4')).sort();
+    const clips = [...files.map((f) => ({ file: join(clipsDir, f), transition: 'fade' })), { file: outro, transition: 'smoothup' }];
+    const out = join(shortsDir, `${s.order}-${s.id}.mp4`);
+    const secs = await cut(clips, out, { drumsFrom: s.hook ? 1 : 0 });
+    console.log(`✔ ${out}  (${secs.toFixed(0)}s)`);
+  }
 }
 
 async function main() {
@@ -397,6 +453,10 @@ async function main() {
     const browser = await launchBrowser();
     try {
       const paths = await stage(browser);
+      if (VERTICAL) {
+        await shorts(browser, paths);
+        return;
+      }
       if (!only) {
         console.log('● intro and outro cards…');
         await introCard(browser, INTRO, join(clipsDir, '00-intro.mp4'), 4);

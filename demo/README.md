@@ -7,6 +7,7 @@ scenarios. macOS first; the scripts are plain Node and should run on Linux too (
 |---|---|---|
 | Setup | `npm run demo:setup` | Prepares a throwaway Metabase and writes the MCP configs to `demo/.out/` |
 | Verify | `npm run demo:verify` | Runs each scenario headlessly with `claude -p` and checks the tool calls and results |
+| Shorts | `npm run demo:shorts` | One vertical (9:16) short per scenario in `demo/.out/shorts/`, recorded in a tall terminal (~10 min) |
 | Record | `npm run demo:record` | Records a terminal take per scenario (VHS) and Metabase browser shots (Playwright), adds the motion graphics, and cross-fades everything into `demo/.out/metabase-mcp-demo.mp4` |
 
 Scenarios live in [`scenarios.mjs`](scenarios.mjs): a prompt, the server profile, and a `check`
@@ -74,6 +75,24 @@ To keep the pace up:
 - **Fast-forward.** The stretch where Claude works and tool output scrolls by plays at 2× with a
   "2× speed" chip in the window bar. Typing the prompt and the answer play in real time.
 - **Push-in.** When the callout lands, the stage zooms in 3.5% to mark the moment.
+
+## Sound
+
+[`audio.mjs`](audio.mjs) synthesizes the soundtrack in code, so there's no licensed music: a calm
+A minor pad with bass and a plucked arpeggio, a soft kick and hats from the intro on, and effects
+on cue (a whoosh on slide transitions, a low impact under each cold-open word, a chime when a
+callout lands, pops, log ticks and keyboard clicks while a prompt types). Each clip writes its
+cues to `<clip>.events.json`; the assembler shifts them to where the clip lands in the cut,
+renders the WAV, and muxes it at -16 LUFS. Noise is seeded, so a rebuild sounds the same.
+
+## Shorts
+
+`npm run demo:shorts` runs the same pipeline with `DEMO_FORMAT=vertical`: 1080×1920, a title
+header above a tall terminal (recorded at 1020×1240 with a smaller font, so Claude Code wraps to
+the width instead of being cropped), the callout below, and per scene: the hook shot with its word,
+the take, the browser or log card, and the install outro. Takes and clips live in
+`demo/.out/vertical/`, outputs in `demo/.out/shorts/`. `--only` and `--rebuild` work as for
+`record`.
 
 Callouts state what the server does (config facts), never what a particular take showed, because
 `record` doesn't check the take. Run `verify` with the same model first.
