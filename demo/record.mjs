@@ -173,7 +173,13 @@ async function trimIdleTail(raw, clip, scenario) {
   );
   const changes = [...log.matchAll(/pts_time:([0-9.]+)/g)].map((m) => Number(m[1]));
   const duration = Number(await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', raw]));
-  const lastChange = changes.length ? changes[changes.length - 1] : duration;
+  // Claude Code later draws a suggested next prompt in grey: a lone change well after the answer.
+  // So "done" is the first change followed by a quiet gap, not the last change overall. While
+  // Claude works, the spinner changes the screen every few hundred milliseconds, so it never
+  // leaves a gap this long.
+  const QUIET = 4;
+  const doneIdx = changes.findIndex((t, i) => i + 1 < changes.length && changes[i + 1] - t > QUIET);
+  const lastChange = doneIdx >= 0 ? changes[doneIdx] : changes.length ? changes[changes.length - 1] : duration;
   if (lastChange > duration - 5) {
     console.warn(`  ${scenario.id}: Claude may still have been working when the take ended; raise maxSeconds in scenarios.mjs`);
   }

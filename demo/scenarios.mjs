@@ -116,6 +116,8 @@ export const scenarios = [
       const queries = succeeded(run, 'execute_query', 'batch_execute', 'run_workflow');
       expect(queries.length > 0, `no successful query call (calls: ${run.calls.map((c) => c.name).join(', ') || 'none'})`);
       expect(queries.some((c) => c.result.includes('[REDACTED]')), 'no [REDACTED] value in any query result');
+      // The server says it redacted the columns, so Claude doesn't blame Metabase permissions.
+      expect(queries.some((c) => /MCP_REDACT_COLUMNS/.test(c.result)), 'query result has no redaction notice from the server');
       const leaked = run.calls.filter((c) => /[\w.+-]+@[\w-]+\.[\w.]+/.test(c.result));
       expect(leaked.length === 0, `an email address reached Claude through ${leaked.map((c) => c.name).join(', ')}`);
       return 'emails and birth dates masked';
