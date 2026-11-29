@@ -28,7 +28,78 @@ export const PROFILES = {
   write: { MCP_MODE: 'write' },
   // Read-only with per-tool gating: execute_query is never registered.
   locked: { MCP_MODE: 'read', MCP_TOOLS_DENY: 'execute_query' },
+  // Read-only with column redaction: these sample-database columns come back as [REDACTED].
+  redact: { MCP_MODE: 'read', MCP_REDACT_COLUMNS: 'EMAIL,PASSWORD,BIRTH_DATE' },
 };
+
+/**
+ * Profiles served over HTTP, the way a team runs the shared server: one process, a bearer token
+ * per person, an audit log that names each person. verify and record start the server around
+ * the scenario (withProfileServer) and Claude connects as `user`.
+ */
+export const HTTP_PROFILES = {
+  shared: { port: 3101, user: 'alice', users: ['alice', 'bob'], env: { MCP_MODE: 'read' } },
+};
+
+export const ALL_PROFILES = [...Object.keys(PROFILES), ...Object.keys(HTTP_PROFILES)];
+export const sharedAuditLog = (profile) => join(outDir, `audit-${profile}.log`);
+
+/** Environment for an HTTP profile's server process. Tokens come from state (setup makes them). */
+export function httpServerEnv(state, profile) {
+  const p = HTTP_PROFILES[profile];
+  return {
+    METABASE_URL: state.metabaseUrl,
+    METABASE_API_KEY: state.apiKey,
+    MCP_TRANSPORT: 'http',
+    MCP_HTTP_PORT: String(p.port),
+    MCP_AUTH_TOKENS: p.users.map((u) => `${u}:${state.httpTokens[profile][u]}`).join(','),
+    AUDIT_LOG_FILE: sharedAuditLog(profile),
+    LOG_LEVEL: 'error',
+    ...p.env,
+  };
+}
+
+/**
+ * Run fn with the profile's server up. stdio profiles need nothing (Claude starts them); HTTP
+ * profiles get a fresh server process and an empty audit log, so the log shows only this run.
+ */
+export async function withProfileServer(state, profile, fn) {
+  const p = HTTP_PROFILES[profile];
+  if (!p) return fn();
+  if (!state.serverEntry || !state.httpTokens?.[profile]) {
+    throw new Error(`No ${profile} server in demo state. Re-run \`npm run demo:setup\`.`);
+  }
+  writePrivate(sharedAuditLog(profile), '');
+  const child = spawn(process.execPath, [state.serverEntry], {
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, ...httpServerEnv(state, profile) },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (c) => (stderr += c));
+  try {
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      if (child.exitCode !== null) throw new Error(`${profile} server exited: ${stderr.slice(0, 400)}`);
+      const ok = await fetch(`http://127.0.0.1:${p.port}/health`).then((r) => r.ok, () => false);
+      if (ok) break;
+      if (Date.now() > deadline) throw new Error(`${profile} server did not answer /health on port ${p.port}`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return await fn();
+  } finally {
+    child.kill('SIGTERM');
+  }
+}
+
+/** Parsed audit events from a profile's log. */
+export function readAudit(profile) {
+  const path = sharedAuditLog(profile);
+  if (!existsSync(path)) return [];
+  return readFileSync(path, 'utf8')
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => JSON.parse(l));
+}
 
 export function ensureDir(dir) {
   mkdirSync(dir, { recursive: true });

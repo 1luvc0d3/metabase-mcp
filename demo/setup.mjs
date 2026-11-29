@@ -13,8 +13,9 @@
 
 import { join } from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { prepareMetabase } from '../tests/e2e/metabase-setup.mjs';
-import { PROFILES, SERVER_NAME, ensureDir, mcpConfigPath, outDir, repo, stageDir, statePath, writePrivate } from './lib.mjs';
+import { ALL_PROFILES, HTTP_PROFILES, PROFILES, SERVER_NAME, ensureDir, mcpConfigPath, outDir, repo, stageDir, statePath, writePrivate } from './lib.mjs';
 
 const metabaseUrl = (process.env.METABASE_URL || '').replace(/\/$/, '');
 if (!metabaseUrl) {
@@ -59,6 +60,22 @@ for (const [profile, env] of Object.entries(PROFILES)) {
   writePrivate(mcpConfigPath(profile), JSON.stringify(config, null, 2));
 }
 
+// HTTP profiles: Claude connects to a server that verify/record start, with a per-person token.
+const httpTokens = {};
+for (const [profile, p] of Object.entries(HTTP_PROFILES)) {
+  httpTokens[profile] = Object.fromEntries(p.users.map((u) => [u, prepared.httpTokens?.[profile]?.[u] ?? randomBytes(32).toString('hex')]));
+  const config = {
+    mcpServers: {
+      [SERVER_NAME]: {
+        type: 'http',
+        url: `http://127.0.0.1:${p.port}/mcp`,
+        headers: { Authorization: `Bearer ${httpTokens[profile][p.user]}` },
+      },
+    },
+  };
+  writePrivate(mcpConfigPath(profile), JSON.stringify(config, null, 2));
+}
+
 writePrivate(
   statePath,
   JSON.stringify(
@@ -68,6 +85,8 @@ writePrivate(
       databaseId: prepared.databaseId,
       session: prepared.session,
       apiKey: prepared.apiKey,
+      serverEntry,
+      httpTokens,
     },
     null,
     2,
@@ -75,5 +94,5 @@ writePrivate(
 );
 
 console.log(`Metabase ${prepared.version} ready at ${metabaseUrl}`);
-console.log(`MCP configs: ${Object.keys(PROFILES).map(mcpConfigPath).join(', ')}`);
+console.log(`MCP configs: ${ALL_PROFILES.map(mcpConfigPath).join(', ')}`);
 console.log('Next: npm run demo:verify');

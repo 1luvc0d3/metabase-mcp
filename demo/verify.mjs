@@ -14,7 +14,7 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { scenarios } from './scenarios.mjs';
-import { claudeArgs, ensureDir, loadState, outDir, parseArgs, stageDir, writePrivate } from './lib.mjs';
+import { claudeArgs, ensureDir, loadState, outDir, parseArgs, stageDir, withProfileServer, writePrivate } from './lib.mjs';
 
 const opts = parseArgs(process.argv.slice(2));
 const model = opts.model || process.env.DEMO_VERIFY_MODEL || 'haiku';
@@ -96,12 +96,14 @@ async function main() {
     let run;
     try {
       if (scenario.before) await scenario.before(state);
-      const raw = await runClaude(scenario);
-      writePrivate(join(transcripts, `${scenario.id}.jsonl`), raw);
-      run = parseTranscript(raw);
-      totalCost += run.cost;
-      if (!run.mcpStatus.includes(':connected')) throw new Error(`MCP server not connected (${run.mcpStatus})`);
-      detail = (await scenario.check(run, state)) || '';
+      detail = await withProfileServer(state, scenario.profile, async () => {
+        const raw = await runClaude(scenario);
+        writePrivate(join(transcripts, `${scenario.id}.jsonl`), raw);
+        run = parseTranscript(raw);
+        totalCost += run.cost;
+        if (!run.mcpStatus.includes(':connected')) throw new Error(`MCP server not connected (${run.mcpStatus})`);
+        return (await scenario.check(run, state)) || '';
+      });
       ok = true;
     } catch (e) {
       detail = e.message;
