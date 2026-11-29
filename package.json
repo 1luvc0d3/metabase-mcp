@@ -32,6 +32,7 @@
     "demo:setup": "node demo/setup.mjs",
     "demo:verify": "node demo/verify.mjs",
     "demo:record": "node demo/record.mjs",
+    "demo:shorts": "node demo/shorts.mjs",
     "test:watch": "vitest",
     "validate-config": "node dist/validate-config.js",
     "build:mcpb": "npm run build && node scripts/build-mcpb.mjs"
