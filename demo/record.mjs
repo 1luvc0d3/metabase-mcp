@@ -23,8 +23,8 @@ import { join } from 'node:path';
 import { scenarios } from './scenarios.mjs';
 import { claudeArgs, ensureDir, loadState, outDir, parseArgs, run, stageDir, withProfileServer, writePrivate } from './lib.mjs';
 import {
-  BOX, FPS, H, W, backdropLoop, boxMask, calloutStill, captionStill, compositeTake, crossfade, introCard, logCard as motionLogCard,
-  outroCard, sceneCard, stagePaths,
+  BOX, FPS, H, W, backdropLoop, boxMask, calloutStill, captionStill, compositeTake, crossfade, hookCard, introCard,
+  logCard as motionLogCard, outroCard, sceneCard, speedBadgeStill, stagePaths,
 } from './motion.mjs';
 
 const opts = parseArgs(process.argv.slice(2));
@@ -251,8 +251,15 @@ async function stage(browser) {
   const paths = stagePaths(workDir);
   if (!existsSync(paths.backdrop) || opts.restage) await backdropLoop(browser, paths.backdrop);
   if (!existsSync(paths.mask) || opts.restage) await boxMask(browser, paths.mask);
+  paths.badge = await speedBadgeStill(browser, '2× speed', join(workDir, 'stage-badge.png'));
   return paths;
 }
+
+/**
+ * When the prompt has been typed and sent, in take time. The tape shows the prompt line 1s after
+ * the take starts, types at 35ms a character, waits 1s and presses Enter.
+ */
+const enterAt = (s) => 1 + s.prompt.length * 0.035 + 1;
 
 /** Composite a scenario's takes (terminal, then browser) onto the stage, with caption and callout. */
 async function composeScenario(s, browser, paths) {
@@ -260,9 +267,12 @@ async function composeScenario(s, browser, paths) {
   if (existsSync(takePath(s))) {
     const meta = existsSync(takeMetaPath(s)) ? JSON.parse(readFileSync(takeMetaPath(s), 'utf8')) : {};
     const callout = s.callout && (await calloutStill(browser, s.callout, join(workDir, `${s.id}-callout.png`)));
+    // Fast-forward while Claude works and tool output scrolls by; the prompt and the answer play
+    // in real time.
+    const fast = meta.done != null ? { from: enterAt(s) + 1.5, to: meta.done - 1 } : undefined;
     await compositeTake({
       take: takePath(s), out: join(clipsDir, `${s.order}-${s.id}-1term.mp4`), ...paths, caption, callout,
-      calloutAt: meta.done != null ? meta.done + 0.6 : undefined,
+      calloutAt: meta.done != null ? meta.done + 0.6 : undefined, fast, badge: paths.badge,
     });
   }
   if (s.browserShot && existsSync(browserTakePath(s))) {
@@ -272,6 +282,32 @@ async function composeScenario(s, browser, paths) {
       calloutAt: 1.2, padColor: '#f9fbfc',
     });
   }
+}
+
+/** A still from a take as base64 PNG: the terminal at its "done" moment, or a browser take's last frame. */
+async function payoffFrame(s, kind) {
+  const png = join(workDir, `${s.id}-hook-${kind}.png`);
+  if (kind === 'browser') {
+    if (!existsSync(browserTakePath(s))) return null;
+    await run('ffmpeg', ['-y', '-loglevel', 'error', '-sseof', '-0.5', '-i', browserTakePath(s), '-frames:v', '1', png]);
+  } else {
+    if (!existsSync(takePath(s)) || !existsSync(takeMetaPath(s))) return null;
+    const { done } = JSON.parse(readFileSync(takeMetaPath(s), 'utf8'));
+    await run('ffmpeg', ['-y', '-loglevel', 'error', '-ss', String(done + 0.3), '-i', takePath(s), '-frames:v', '1', png]);
+  }
+  return readFileSync(png).toString('base64');
+}
+
+/** Cold open from the scenarios that declare a `hook` word, in the order they declare `hookOrder`. */
+async function hook(browser) {
+  const shots = [];
+  for (const s of [...numbered].filter((x) => x.hook).sort((a, b) => (a.hookOrder ?? 99) - (b.hookOrder ?? 99))) {
+    const kind = s.hookFrom ?? 'terminal';
+    const image = await payoffFrame(s, kind);
+    if (image) shots.push({ image, word: s.hook, light: kind === 'browser' });
+  }
+  if (shots.length === 0) return null;
+  return hookCard(browser, shots, join(clipsDir, '00-0hook.mp4'));
 }
 
 /** The audit-log style card after a take (scenario.logShot), with its lines animating in. */
@@ -293,7 +329,7 @@ async function assemble() {
     clips.map((f) => ({
       file: join(clipsDir, f),
       // A new scene's card slides in; inside a scene, takes dissolve into each other.
-      transition: /-0card\.mp4$|^99-/.test(f) ? 'smoothleft' : 'fade',
+      transition: /-0card\.mp4$|^99-/.test(f) ? 'smoothleft' : f === '00-intro.mp4' ? 'fadewhite' : 'fade',
     })),
     out,
   );
@@ -318,7 +354,7 @@ async function main() {
       const paths = await stage(browser);
       if (!only) {
         console.log('● intro and outro cards…');
-        await introCard(browser, INTRO, join(clipsDir, '00-intro.mp4'));
+        await introCard(browser, INTRO, join(clipsDir, '00-intro.mp4'), 4);
         await outroCard(browser, OUTRO, join(clipsDir, '99-outro.mp4'));
       }
       for (const s of numbered.filter((x) => !only || only.includes(x.id))) {
@@ -332,6 +368,10 @@ async function main() {
         if (s.browserShot && !rebuild && !opts['skip-browser']) await recordBrowser(s, browser);
         await composeScenario(s, browser, paths);
         if (s.logShot) await logCard(s, browser);
+      }
+      if (!only) {
+        console.log('● cold open…');
+        await hook(browser);
       }
     } finally {
       await browser.close();

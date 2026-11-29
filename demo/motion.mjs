@@ -177,36 +177,124 @@ export function calloutStill(browser, text, out) {
   );
 }
 
+/** Small "fast-forward" chip in the take's window bar, shown while a take plays sped up. */
+export function speedBadgeStill(browser, text, out) {
+  return renderStill(
+    browser,
+    overlayPage(
+      `<div style="position:absolute;right:${W - BOX.x - BOX.w + 18}px;top:${BOX.y + 8}px;display:flex;align-items:center;gap:10px;
+        padding:6px 16px;border-radius:999px;background:#a78bfa;color:#0d0d14;font-weight:800;font-size:22px;
+        box-shadow:0 6px 20px #0008">▶▶ ${esc(text)}</div>`,
+    ),
+    out,
+  );
+}
+
 /**
  * Put a take (terminal or browser) on the stage: animated backdrop, rounded corners, the caption
- * sliding in at the start and the callout replacing it at `calloutAt` seconds.
+ * sliding in at the start and the callout replacing it at `calloutAt` seconds (take time).
+ *
+ * `fast` = { from, to, rate } plays that stretch of the take sped up, with `badge` showing. It's
+ * for the stretch where Claude works and tool output scrolls by; typing the prompt and the answer
+ * play in real time. When the callout appears the stage pushes in slightly.
  */
-export async function compositeTake({ take, out, backdrop, mask, caption, callout, calloutAt, padColor = '#171717' }) {
-  const D = Number(await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', take]));
-  const T = callout ? Math.max(1.5, Math.min(calloutAt ?? D - 3, D - 2.5)) : D;
+export async function compositeTake({ take, out, backdrop, mask, caption, callout, calloutAt, padColor = '#171717', fast, badge }) {
+  const D0 = Number(await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', take]));
+  const ramp = fast && fast.to - fast.from > 3 ? { rate: 2, ...fast } : null;
+  // Take time → output time once the fast stretch is compressed.
+  const map = (t) => (!ramp || t <= ramp.from ? t : t < ramp.to ? ramp.from + (t - ramp.from) / ramp.rate : t - (ramp.to - ramp.from) * (1 - 1 / ramp.rate));
+  const D = map(D0);
+  const T = callout ? Math.max(1.5, Math.min(calloutAt != null ? map(calloutAt) : D - 3, D - 2.5)) : D;
   const inputs = ['-stream_loop', '-1', '-i', backdrop, '-i', take, '-loop', '1', '-i', mask, '-loop', '1', '-i', caption];
+  let next = 4;
+  const calloutIn = callout ? next++ : null;
   if (callout) inputs.push('-loop', '1', '-i', callout);
+  const badgeIn = ramp && badge ? next++ : null;
+  if (badgeIn) inputs.push('-loop', '1', '-i', badge);
   // Slide up by 24px while fading in over `d` seconds starting at `st`.
   const slide = (st, d) => `'if(lt(t,${st}),24,if(lt(t,${st + d}),24*(1-(t-${st})/${d}),0))'`;
-  const graph = [
-    `[1:v]scale=${BOX.w}:${BOX.h}:force_original_aspect_ratio=decrease,pad=${BOX.w}:${BOX.h}:(ow-iw)/2:(oh-ih)/2:color=${padColor},fps=${FPS},format=rgba[take]`,
+  const f = (n) => Number(n).toFixed(3);
+  const graph = [];
+  if (ramp) {
+    graph.push(
+      `[1:v]split=3[r1][r2][r3]`,
+      `[r1]trim=0:${f(ramp.from)},setpts=PTS-STARTPTS[p1]`,
+      `[r2]trim=${f(ramp.from)}:${f(ramp.to)},setpts=(PTS-STARTPTS)/${ramp.rate}[p2]`,
+      `[r3]trim=${f(ramp.to)},setpts=PTS-STARTPTS[p3]`,
+      `[p1][p2][p3]concat=n=3:v=1:a=0[src]`,
+    );
+  } else {
+    graph.push(`[1:v]null[src]`);
+  }
+  graph.push(
+    `[src]scale=${BOX.w}:${BOX.h}:force_original_aspect_ratio=decrease,pad=${BOX.w}:${BOX.h}:(ow-iw)/2:(oh-ih)/2:color=${padColor},fps=${FPS},format=rgba[take]`,
     `[2:v]format=gray,scale=${BOX.w}:${BOX.h}[mask]`,
     `[take][mask]alphamerge[rounded]`,
     `[0:v][rounded]overlay=${BOX.x}:${BOX.y}[s0]`,
-    `[3:v]format=rgba,fade=t=in:st=0.3:d=0.5:alpha=1,fade=t=out:st=${(T - 0.35).toFixed(2)}:d=0.35:alpha=1[cap]`,
-    `[s0][cap]overlay=0:${slide(0.3, 0.5)}${callout ? '[s1]' : ',format=yuv420p[v]'}`,
-  ];
+    `[3:v]format=rgba,fade=t=in:st=0.3:d=0.5:alpha=1,fade=t=out:st=${f(T - 0.35)}:d=0.35:alpha=1[cap]`,
+    `[s0][cap]overlay=0:${slide(0.3, 0.5)}[s1]`,
+  );
+  let last = '[s1]';
   if (callout) {
     graph.push(
-      `[4:v]format=rgba,fade=t=in:st=${T.toFixed(2)}:d=0.4:alpha=1[co]`,
-      `[s1][co]overlay=0:${slide(Number(T.toFixed(2)), 0.4)},format=yuv420p[v]`,
+      `[${calloutIn}:v]format=rgba,fade=t=in:st=${f(T)}:d=0.4:alpha=1[co]`,
+      `${last}[co]overlay=0:${slide(Number(f(T)), 0.4)}[s2]`,
     );
+    last = '[s2]';
+  }
+  if (badgeIn) {
+    const a = map(ramp.from);
+    const b = map(ramp.to);
+    graph.push(
+      `[${badgeIn}:v]format=rgba,fade=t=in:st=${f(a)}:d=0.2:alpha=1,fade=t=out:st=${f(b - 0.2)}:d=0.2:alpha=1[bd]`,
+      `${last}[bd]overlay=0:0[s3]`,
+    );
+    last = '[s3]';
+  }
+  if (callout) {
+    // Push in 3.5% over 0.6s (ease-out) when the callout lands, anchored low so the band stays in frame.
+    const z = `if(lt(t,${f(T)}),1,1+0.035*(1-pow(1-min(1,(t-${f(T)})/0.6),3)))`;
+    graph.push(`${last}scale=w='2*trunc(${W}*${z}/2)':h='2*trunc(${H}*${z}/2)':eval=frame,crop=${W}:${H}:(in_w-${W})/2:(in_h-${H})*0.75,setsar=1,format=yuv420p[v]`);
+  } else {
+    graph.push(`${last}format=yuv420p[v]`);
   }
   await run('ffmpeg', [
     '-y', '-loglevel', 'error', ...inputs, '-filter_complex', graph.join(';'), '-map', '[v]',
     '-t', D.toFixed(2), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-an', out,
   ]);
-  return out;
+  return { out, duration: D, calloutAt: T, map };
+}
+
+/**
+ * Cold open: a quick montage of each scene's payoff (a still from the take, pushing in) with one
+ * punchy word, before the intro. shots = [{ image, word, light }].
+ */
+export function hookCard(browser, shots, out, per = 1.3) {
+  const shot = (s, i) => `<div class="shot" style="animation:show ${per}s linear ${i * per}s;">
+      <div class="stage" style="animation:push ${per}s cubic-bezier(.2,.7,.3,1) ${i * per}s;">
+        <img src="data:image/png;base64,${s.image}" style="width:100%;height:100%;object-fit:contain;background:${s.light ? '#f9fbfc' : '#171717'}">
+      </div>
+      <div class="shade"></div>
+      <div class="word" style="animation:wordIn .45s cubic-bezier(.2,.8,.2,1) ${i * per + 0.12}s both">${esc(s.word)}</div>
+    </div>`;
+  return renderHtml(
+    browser,
+    page(shots.map(shot).join(''), {
+      css: `
+      .shot { position: absolute; inset: 0; opacity: 0; }
+      @keyframes show { from, to { opacity: 1; } }
+      .stage { position: absolute; left: ${BOX.x}px; top: ${BOX.y}px; width: ${BOX.w}px; height: ${BOX.h}px;
+        border-radius: ${BOX.radius}px; overflow: hidden; box-shadow: 0 30px 90px #000c; transform-origin: 50% 65%; }
+      @keyframes push { from { transform: scale(1.04); } to { transform: scale(1.16); } }
+      .shade { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 45%, #0d0d14f0 88%); }
+      .word { position: absolute; left: 120px; bottom: 70px; font-size: 150px; font-weight: 800; letter-spacing: -.03em;
+        line-height: 1; color: #fff; text-shadow: 0 10px 40px #000; }
+      @keyframes wordIn { from { opacity: 0; transform: translateY(50px) scale(.96); } to { opacity: 1; transform: none; } }
+    `,
+    }),
+    shots.length * per,
+    out,
+  );
 }
 
 // ── animated cards ────────────────────────────────────────────────────────────────────────

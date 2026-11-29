@@ -65,6 +65,14 @@ under the take, and a callout that replaces the caption once Claude is done (the
 from the idle-tail trim). The assembler cross-fades between clips: scene cards slide in, takes
 dissolve.
 
+To keep the pace up:
+- **Cold open.** Before the intro, a quick montage of the payoffs: scenarios with a `hook` word
+  contribute a shot (the terminal at its "done" frame, or the browser shot) that pushes in under
+  the word.
+- **Fast-forward.** The stretch where Claude works and tool output scrolls by plays at 2× with a
+  "2× speed" chip in the window bar. Typing the prompt and the answer play in real time.
+- **Push-in.** When the callout lands, the stage zooms in 3.5% to mark the moment.
+
 Callouts state what the server does (config facts), never what a particular take showed, because
 `record` doesn't check the take. Run `verify` with the same model first.
 

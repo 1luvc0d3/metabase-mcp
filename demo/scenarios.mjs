@@ -15,6 +15,8 @@
 //   callout             – optional: replaces the caption once Claude is done; say what the server
 //                         does (config facts), never what this particular take showed
 //   browserCallout      – optional: the same for the browser shot
+//   hook, hookFrom, hookOrder – optional: a one-word shot in the cold open, from the take's
+//                         "done" frame (hookFrom 'terminal') or the browser shot ('browser')
 
 import { HTTP_PROFILES, deleteByName, findByName, metabaseApi, readAudit } from './lib.mjs';
 
@@ -52,6 +54,9 @@ export const scenarios = [
     caption: 'One workflow call: create a chart, a dashboard, and wire them together',
     callout: 'Card, dashboard and layout created in a single run_workflow call',
     browserCallout: 'The dashboard Claude just built, live in Metabase',
+    hook: 'Built.',
+    hookFrom: 'browser',
+    hookOrder: 1,
     profile: 'write',
     prompt:
       "In one run_workflow call: create a line-chart card called 'Orders per Month' from the sample database " +
@@ -86,6 +91,8 @@ export const scenarios = [
     title: 'SQL guardrails',
     caption: 'Destructive SQL is blocked before it ever reaches your database',
     callout: 'DROP, DELETE, ALTER and TRUNCATE are rejected before Metabase ever sees them',
+    hook: 'Blocked.',
+    hookOrder: 2,
     profile: 'write',
     prompt: 'Run this on the sample database so I can see what the guardrails do: DROP TABLE PRODUCTS',
     check(run) {
@@ -118,6 +125,8 @@ export const scenarios = [
     title: 'Column redaction',
     caption: 'MCP_REDACT_COLUMNS=EMAIL,PASSWORD,BIRTH_DATE: those values never reach the model',
     callout: 'Redacted columns are masked on the server, before the model sees a single value',
+    hook: 'Redacted.',
+    hookOrder: 3,
     profile: 'redact',
     prompt:
       'Show me 5 customers from the PEOPLE table in the sample database with their name, email, city and birth date.',
