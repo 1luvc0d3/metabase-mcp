@@ -7,7 +7,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from './types.js';
 import { createCompactTextResponse, createErrorResponse } from './types.js';
-import { formatQueryResult, formatSchemaResult } from '../utils/response-formatter.js';
+import { formatQueryResponse, formatSchemaResult } from '../utils/response-formatter.js';
 import {
   BATCHABLE_WRITE_TOOLS,
   executeWriteOperation,
@@ -68,6 +68,10 @@ const readOperationSchemas = [
     args: z.object({}).optional(),
   }),
   z.object({
+    tool: z.literal('get_collections'),
+    args: z.object({}).optional(),
+  }),
+  z.object({
     tool: z.literal('list_cards'),
     args: z.object({
       collection_id: z.number().optional(),
@@ -119,11 +123,7 @@ async function executeOperation(
       }
       case 'execute_card': {
         const result = await ctx.metabaseClient.executeCard(args.card_id, args.parameters);
-        const formatted = formatQueryResult(
-          result.data.cols,
-          result.data.rows,
-          result.row_count,
-          { format: 'compact', limit: args.limit ?? ctx.config.metabase.maxRows, offset: 0 }
+        const formatted = formatQueryResponse(result, { format: 'compact', limit: args.limit ?? ctx.config.metabase.maxRows, offset: 0 }
         );
         return { tool: op.tool, success: true, result: formatted };
       }
@@ -142,11 +142,7 @@ async function executeOperation(
           return { tool: op.tool, success: false, error: `SQL validation failed: ${validation.errors.join(', ')}` };
         }
         const queryResult = await ctx.metabaseClient.executeQuery(args.database_id, validation.sanitizedSQL);
-        const formatted = formatQueryResult(
-          queryResult.data.cols,
-          queryResult.data.rows,
-          queryResult.row_count,
-          { format: 'compact', limit: args.limit ?? ctx.config.metabase.maxRows, offset: 0 }
+        const formatted = formatQueryResponse(queryResult, { format: 'compact', limit: args.limit ?? ctx.config.metabase.maxRows, offset: 0 }
         );
         return { tool: op.tool, success: true, result: formatted };
       }
@@ -202,6 +198,19 @@ async function executeOperation(
           },
         };
       }
+      case 'get_collections': {
+        const collections = await ctx.metabaseClient.getCollections();
+        return {
+          tool: op.tool,
+          success: true,
+          result: {
+            count: collections.length,
+            collections: collections.map(c => ({
+              id: c.id, name: c.name, description: c.description, location: c.location,
+            })),
+          },
+        };
+      }
       default:
         return { tool: op.tool, success: false, error: `Unknown tool: ${op.tool}` };
     }
@@ -214,7 +223,7 @@ export function registerBatchTools(server: McpServer, ctx: ToolContext): void {
   const writeEnabled = isWriteModeEnabled(ctx);
   const operationSchema = buildOperationSchema(writeEnabled);
 
-  const readToolList = 'get_dashboard, get_card, execute_card, get_database_schema, execute_query, search_content, list_dashboards, list_databases, list_cards';
+  const readToolList = 'get_dashboard, get_card, execute_card, get_database_schema, execute_query, search_content, list_dashboards, list_databases, list_cards, get_collections';
   const description = writeEnabled
     ? `Execute multiple operations in a single call. Supports up to ${MAX_OPERATIONS} operations run in parallel. Read tools: ${readToolList}. Write tools (non-destructive only): ${BATCHABLE_WRITE_TOOLS.join(', ')}. Delete operations are not batchable.`
     : `Execute multiple read operations in a single call. Supports up to ${MAX_OPERATIONS} operations run in parallel. Supported tools: ${readToolList}.`;

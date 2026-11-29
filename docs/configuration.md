@@ -73,7 +73,7 @@ MCP_REDACT_MODE=mask   # or drop
 - **mask** (default) keeps the column and replaces every value with `[REDACTED]`, so the agent knows the column exists and can still reason about the query's shape.
 - **drop** removes the column from the result entirely.
 
-Metabase metadata that would leak values is stripped for redacted columns too: column fingerprints (min/max/average statistics) in query results, cards and dashboards, timeseries insights, and the filter values Metabase returns with a dashboard. Each redaction is written to the audit log with the column names and cell count.
+Metabase metadata that would leak values is stripped for redacted columns too: column fingerprints (min/max/average statistics) in query results, cards and dashboards, timeseries insights, and the filter values Metabase returns with a dashboard. Each redaction is written to the audit log with the column names and cell count, and the tool result carries a `redacted` field naming the columns, so the AI can tell the user the server withheld them rather than guessing why.
 
 **What this protects against:** accidental exposure by a well-behaved agent, such as `SELECT *`, `SELECT email, name` or running a saved question that includes a sensitive column.
 

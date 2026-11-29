@@ -8,7 +8,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from './types.js';
 import { createCompactTextResponse, createErrorResponse } from './types.js';
-import { formatQueryResult, formatSchemaResult } from '../utils/response-formatter.js';
+import { formatQueryResponse, formatSchemaResult } from '../utils/response-formatter.js';
 import { SQLValidationError, describeError } from '../utils/errors.js';
 import {
   BATCHABLE_WRITE_TOOLS,
@@ -145,11 +145,7 @@ async function executeStep(
       const id = args.card_id as number;
       const params = args.parameters as Record<string, unknown> | undefined;
       const result = await ctx.metabaseClient.executeCard(id, params);
-      return formatQueryResult(
-        result.data.cols,
-        result.data.rows,
-        result.row_count,
-        {
+      return formatQueryResponse(result, {
           format: 'compact',
           limit: (args.limit as number) ?? ctx.config.metabase.maxRows,
           offset: 0,
@@ -180,11 +176,7 @@ async function executeStep(
         throw new SQLValidationError('SQL validation failed', validation.errors, validation.warnings);
       }
       const result = await ctx.metabaseClient.executeQuery(dbId, validation.sanitizedSQL);
-      return formatQueryResult(
-        result.data.cols,
-        result.data.rows,
-        result.row_count,
-        {
+      return formatQueryResponse(result, {
           format: 'compact',
           limit: (args.limit as number) ?? ctx.config.metabase.maxRows,
           offset: 0,

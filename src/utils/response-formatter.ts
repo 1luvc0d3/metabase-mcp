@@ -3,7 +3,7 @@
  * Utilities for formatting query and schema results with token optimization
  */
 
-import type { ColumnInfo, DatabaseSchema } from '../client/types.js';
+import type { ColumnInfo, DatabaseSchema, QueryResult } from '../client/types.js';
 
 export interface ResponseFormatOptions {
   fields?: string[];           // Column names to include (default: all)
@@ -105,6 +105,38 @@ export function formatQueryResult(
     has_more: hasMore,
     next_offset: nextOffset,
   };
+}
+
+export interface RedactionNotice {
+  columns: string[];
+  mode: 'mask' | 'drop';
+  note: string;
+}
+
+/**
+ * Tell the model that this server, not Metabase, redacted columns. Without it the model sees
+ * [REDACTED] values (or missing columns) and guesses at the cause.
+ */
+export function redactionNotice(result: QueryResult): RedactionNotice | undefined {
+  const r = result.redaction;
+  if (!r) return undefined;
+  const what = r.mode === 'drop' ? 'removed these columns' : 'masked these columns as [REDACTED]';
+  return {
+    ...r,
+    note: `This MCP server ${what} by policy (MCP_REDACT_COLUMNS). The values are not available through this connection.`,
+  };
+}
+
+/**
+ * Format a Metabase query result, adding a `redacted` notice when the server redacted columns.
+ */
+export function formatQueryResponse(
+  result: QueryResult,
+  options: ResponseFormatOptions = {}
+): FormattedQueryResult & { redacted?: RedactionNotice } {
+  const formatted = formatQueryResult(result.data.cols, result.data.rows, result.row_count, options);
+  const notice = redactionNotice(result);
+  return notice ? { ...formatted, redacted: notice } : formatted;
 }
 
 /**

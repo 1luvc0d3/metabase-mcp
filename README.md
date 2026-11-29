@@ -10,6 +10,10 @@
 
 An [MCP](https://modelcontextprotocol.io/) server for [Metabase](https://www.metabase.com/) with API-key auth and production guardrails. It lets Claude and other AI agents query, explore and build in Metabase on any edition and any version, including from CI and behind a VPN.
 
+https://github.com/user-attachments/assets/154d1602-4a0a-4e08-96d5-3ba49326f407
+
+*Two minutes of real Claude Code sessions: asking a question, building a dashboard, SQL guardrails, per-tool gating, column redaction, and one shared server with a per-person audit log.*
+
 ## Why this one?
 
 Metabase ships an [official MCP server](https://www.metabase.com/docs/latest/ai/mcp). It's good, and if it fits your setup you should use it. This server is for the setups it doesn't fit, mostly **open-source and Starter Metabase**:

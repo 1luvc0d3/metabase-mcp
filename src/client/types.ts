@@ -144,6 +144,11 @@ export interface QueryResult {
   context: string;
   row_count: number;
   running_time: number;
+  /** Set by the column redactor when it masked or dropped columns in this result */
+  redaction?: {
+    columns: string[];
+    mode: 'mask' | 'drop';
+  };
 }
 
 export interface ColumnInfo {

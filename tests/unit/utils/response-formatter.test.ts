@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { formatQueryResult, formatSchemaResult } from '../../../src/utils/response-formatter.js';
+import { formatQueryResponse, formatQueryResult, formatSchemaResult } from '../../../src/utils/response-formatter.js';
+import type { QueryResult } from '../../../src/client/types.js';
 
 const testCols = [
   { name: 'id', display_name: 'ID', base_type: 'type/Integer', semantic_type: null },
@@ -206,5 +207,27 @@ describe('formatSchemaResult', () => {
 
     expect(result.tables).toHaveLength(1);
     expect(result.tables[0]).toEqual({ name: 'orders', description: 'Customer orders' });
+  });
+});
+
+describe('formatQueryResponse', () => {
+  const result = (redaction?: QueryResult['redaction']) =>
+    ({ data: { cols: testCols, rows: testRows }, row_count: testRows.length, redaction }) as unknown as QueryResult;
+
+  it('adds no redacted field when nothing was redacted', () => {
+    const formatted = formatQueryResponse(result(), { format: 'compact' });
+    expect(formatted).toEqual(formatQueryResult(testCols, testRows, testRows.length, { format: 'compact' }));
+    expect('redacted' in formatted).toBe(false);
+  });
+
+  it('says the server masked the columns', () => {
+    const formatted = formatQueryResponse(result({ columns: ['email'], mode: 'mask' }), { format: 'compact' });
+    expect(formatted.redacted).toMatchObject({ columns: ['email'], mode: 'mask' });
+    expect(formatted.redacted?.note).toMatch(/This MCP server masked these columns as \[REDACTED\].*MCP_REDACT_COLUMNS/);
+  });
+
+  it('says the server removed the columns in drop mode', () => {
+    const formatted = formatQueryResponse(result({ columns: ['email'], mode: 'drop' }));
+    expect(formatted.redacted?.note).toMatch(/removed these columns/);
   });
 });

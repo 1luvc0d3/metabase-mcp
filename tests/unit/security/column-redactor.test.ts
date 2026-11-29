@@ -97,6 +97,17 @@ describe('ColumnRedactor', () => {
     expect(onRedact).toHaveBeenCalledWith({ columns: ['Email', 'salary'], cells: 4, mode: 'mask' });
   });
 
+  it('records which columns it redacted on the result', () => {
+    const masked = new ColumnRedactor({ columns: ['email'] }).redactQueryResult(makeResult());
+    expect(masked.redaction).toEqual({ columns: ['Email'], mode: 'mask' });
+
+    const dropped = new ColumnRedactor({ columns: ['salary'], mode: 'drop' }).redactQueryResult(makeResult());
+    expect(dropped.redaction).toEqual({ columns: ['salary'], mode: 'drop' });
+
+    const untouched = new ColumnRedactor({ columns: ['password'] }).redactQueryResult(makeResult());
+    expect(untouched.redaction).toBeUndefined();
+  });
+
   it('does not report when no column matched', () => {
     const onRedact = vi.fn();
     const redactor = new ColumnRedactor({ columns: ['password'], onRedact });

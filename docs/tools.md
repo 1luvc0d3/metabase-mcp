@@ -12,7 +12,7 @@ All tools return compact JSON by default (about half the tokens of pretty-printe
 | NLQ | needs `ANTHROPIC_API_KEY` | `nlq_to_sql`, `explain_sql`, `optimize_sql`, `validate_sql` |
 | Insights | `full` + `ANTHROPIC_API_KEY` | `ask_data`, `generate_insights`, `compare_metrics`, `trend_analysis` |
 
-In `write`/`full` mode, `batch_execute` and `run_workflow` also accept the non-destructive write tools (`create_card`, `update_card`, `create_dashboard`, `update_dashboard`, `add_card_to_dashboard`, `create_collection`, `move_to_collection`). Delete and remove operations are never batchable — they must be explicit single tool calls.
+In `write`/`full` mode, `batch_execute` and `run_workflow` also accept the non-destructive write tools (`create_card`, `update_card`, `create_dashboard`, `update_dashboard`, `add_card_to_dashboard`, `create_collection`, `move_to_collection`). `batch_execute` accepts every read tool, including `get_collections`. Delete and remove operations are never batchable — they must be explicit single tool calls.
 
 ## Examples
 
