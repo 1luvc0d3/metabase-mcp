@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.2](https://github.com/1luvc0d3/metabase-mcp/compare/v2.0.1...v2.0.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* tell the model when the server redacted columns ([#113](https://github.com/1luvc0d3/metabase-mcp/issues/113)) ([912d9d6](https://github.com/1luvc0d3/metabase-mcp/commit/912d9d612b318a009409c33df7605fb997945e9d))
+
 ## [2.0.1](https://github.com/1luvc0d3/metabase-mcp/compare/v2.0.0...v2.0.1) (2026-11-27)
 
 
