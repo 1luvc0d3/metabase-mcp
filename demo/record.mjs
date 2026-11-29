@@ -22,29 +22,27 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scenarios } from './scenarios.mjs';
 import { claudeArgs, ensureDir, loadState, outDir, parseArgs, run, stageDir, withProfileServer, writePrivate } from './lib.mjs';
+import {
+  BOX, FPS, H, W, backdropLoop, boxMask, calloutStill, captionStill, compositeTake, crossfade, introCard, logCard as motionLogCard,
+  outroCard, sceneCard, stagePaths,
+} from './motion.mjs';
 
 const opts = parseArgs(process.argv.slice(2));
 const model = opts.model || process.env.DEMO_RECORD_MODEL || 'sonnet';
 const only = opts.only ? String(opts.only).split(',') : null;
-const W = 1920;
-const H = 1080;
-const FPS = 30;
 const clipsDir = ensureDir(join(outDir, 'clips'));
 const workDir = ensureDir(join(outDir, 'work'));
 const binDir = ensureDir(join(outDir, 'bin'));
 
 const INTRO = {
-  id: '00-intro',
   title: 'metabase-mcp',
-  caption: 'Ask Metabase questions in Claude, with guardrails',
-  seconds: 3.5,
+  tagline: 'Ask Metabase questions in Claude, with guardrails',
+  chips: ['SQL guardrails', 'Per-tool gating', 'Column redaction', 'Shared server + audit log'],
 };
 const OUTRO = {
-  id: '99-outro',
-  title: 'claude mcp add metabase -- npx -y @ai-1luvc0d3/metabase-mcp',
-  caption: 'github.com/1luvc0d3/metabase-mcp',
-  seconds: 4,
-  mono: true,
+  command: 'claude mcp add metabase -- npx -y @ai-1luvc0d3/metabase-mcp',
+  url: 'github.com/1luvc0d3/metabase-mcp',
+  chips: ['Claude Code', 'Claude Desktop', 'Docker', 'npm'],
 };
 
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
@@ -113,10 +111,11 @@ function tapeFor(scenario, launcher, clip) {
   return [
     `Output "${clip}"`,
     'Set Shell "bash"',
-    `Set Width ${W}`,
-    `Set Height ${H}`,
+    // Recorded at exactly the stage box size, so compositing never scales the text.
+    `Set Width ${BOX.w}`,
+    `Set Height ${BOX.h}`,
     'Set FontSize 26',
-    'Set Padding 48',
+    'Set Padding 32',
     'Set WindowBar Colorful',
     'Set TypingSpeed 35ms',
     'Set CursorBlink false',
@@ -156,8 +155,12 @@ async function recordTerminal(scenario) {
   writeFileSync(tape, tapeFor(scenario, launcher, raw));
   console.log(`● ${scenario.id}: recording terminal take with ${model} (up to ${scenario.maxSeconds ?? 90}s)…`);
   await withProfileServer(state, scenario.profile, () => run('vhs', [tape], { stdio: ['ignore', 'ignore', 'pipe'] }));
-  return trimIdleTail(raw, join(clipsDir, `${scenario.order}-${scenario.id}-1term.mp4`), scenario);
+  return trimIdleTail(raw, scenario);
 }
+
+const takePath = (scenario) => join(workDir, `${scenario.id}-take.mp4`);
+const takeMetaPath = (scenario) => join(workDir, `${scenario.id}-take.json`);
+const browserTakePath = (scenario) => join(workDir, `${scenario.id}-browser.mp4`);
 
 /**
  * Cut the take shortly after Claude finished: find the last frame that visibly differs from the
@@ -165,7 +168,8 @@ async function recordTerminal(scenario) {
  * keep 4 seconds after it. While Claude works the spinner keeps changing the screen, so the last
  * change is the "done" line.
  */
-async function trimIdleTail(raw, clip, scenario) {
+async function trimIdleTail(raw, scenario) {
+  const clip = takePath(scenario);
   const log = await run(
     'ffmpeg',
     ['-hide_banner', '-i', raw, '-vf', 'mpdecimate=hi=64*40:lo=64*20:frac=0.0002,showinfo', '-an', '-f', 'null', '-'],
@@ -183,8 +187,10 @@ async function trimIdleTail(raw, clip, scenario) {
   if (lastChange > duration - 5) {
     console.warn(`  ${scenario.id}: Claude may still have been working when the take ended; raise maxSeconds in scenarios.mjs`);
   }
-  const keep = Math.min(duration, lastChange + 4);
-  await run('ffmpeg', ['-y', '-loglevel', 'error', '-i', raw, '-t', keep.toFixed(2), ...encodeArgs(), clip]);
+  // Hold long enough after "done" for the callout to be read.
+  const keep = Math.min(duration, lastChange + 4.5);
+  await run('ffmpeg', ['-y', '-loglevel', 'error', '-i', raw, '-t', keep.toFixed(2), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-pix_fmt', 'yuv420p', '-an', clip]);
+  writeFileSync(takeMetaPath(scenario), JSON.stringify({ done: lastChange, keep }));
   console.log(`  ${scenario.id}: ${keep.toFixed(0)}s kept of ${duration.toFixed(0)}s`);
   return clip;
 }
@@ -221,7 +227,7 @@ async function recordBrowser(scenario, browser) {
   const video = page.video();
   await context.close();
   const webm = await video.path();
-  const clip = join(clipsDir, `${scenario.order}-${scenario.id}-2browser.mp4`);
+  const clip = browserTakePath(scenario);
   const pre = [];
   if (card) {
     const pad = 40;
@@ -231,84 +237,66 @@ async function recordBrowser(scenario, browser) {
     const h = Math.min(H - y, Math.ceil(card.y + card.height + pad - y));
     pre.push(`crop=${w - (w % 2)}:${h - (h % 2)}:${x}:${y}`);
   }
-  // Trim the blank first second of page load.
-  await run('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '1', '-i', webm, ...encodeArgs(pre), clip]);
+  // Trim the blank first second of page load. Kept unscaled; the stage fits it into the box.
+  const vf = [...pre, `fps=${FPS}`, 'format=yuv420p'].join(',');
+  await run('ffmpeg', ['-y', '-loglevel', 'error', '-ss', '1', '-i', webm, '-vf', vf, '-c:v', 'libx264', '-crf', '16', '-an', clip]);
   return clip;
 }
 
-const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const numbered = scenarios.map((s, i) => ({ ...s, index: i + 1, order: String((i + 1) * 10).padStart(2, '0') }));
+const total = numbered.length;
 
-/** Title card rendered as HTML (ffmpeg builds often lack drawtext), held as a still clip. */
-async function titleCard(card, browser) {
-  const page = await browser.newPage({ viewport: { width: W, height: H } });
-  await page.setContent(`<!doctype html><html><body style="margin:0;width:${W}px;height:${H}px;display:flex;
-    flex-direction:column;justify-content:center;align-items:center;background:#16161e;color:#f4f4f5;
-    font-family:-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif;text-align:center">
-    ${card.kicker ? `<div style="font-size:30px;letter-spacing:.12em;text-transform:uppercase;color:#a78bfa;margin-bottom:28px">${esc(card.kicker)}</div>` : ''}
-    ${card.title ? `<div style="font-size:${card.mono ? 46 : 92}px;font-weight:700;${card.mono ? 'font-family:ui-monospace,Menlo,monospace;background:#26263a;padding:28px 44px;border-radius:14px' : ''}">${esc(card.title)}</div>` : ''}
-    <div style="font-size:40px;color:#a1a1aa;margin-top:36px;max-width:1500px;line-height:1.35">${esc(card.caption)}</div>
-  </body></html>`);
-  const png = join(workDir, `${card.id}.png`);
-  await page.screenshot({ path: png });
-  await page.close();
-  const clip = join(clipsDir, `${card.id}.mp4`);
-  await run('ffmpeg', ['-y', '-loglevel', 'error', '-loop', '1', '-t', String(card.seconds ?? 2.5), '-i', png, ...encodeArgs(), clip]);
-  return clip;
+/** Assets every take shares: the animated backdrop and the rounded-corner mask. */
+async function stage(browser) {
+  const paths = stagePaths(workDir);
+  if (!existsSync(paths.backdrop) || opts.restage) await backdropLoop(browser, paths.backdrop);
+  if (!existsSync(paths.mask) || opts.restage) await boxMask(browser, paths.mask);
+  return paths;
 }
 
-/**
- * A still card showing lines of a log (e.g. the audit log entries a take produced), styled like
- * a terminal. scenario.logShot(state) returns { heading, lines } or null.
- */
-async function logCard(scenario, browser) {
-  const shot = await scenario.logShot(loadState());
+/** Composite a scenario's takes (terminal, then browser) onto the stage, with caption and callout. */
+async function composeScenario(s, browser, paths) {
+  const caption = await captionStill(browser, { index: s.index, total, title: s.title, caption: s.caption }, join(workDir, `${s.id}-caption.png`));
+  if (existsSync(takePath(s))) {
+    const meta = existsSync(takeMetaPath(s)) ? JSON.parse(readFileSync(takeMetaPath(s), 'utf8')) : {};
+    const callout = s.callout && (await calloutStill(browser, s.callout, join(workDir, `${s.id}-callout.png`)));
+    await compositeTake({
+      take: takePath(s), out: join(clipsDir, `${s.order}-${s.id}-1term.mp4`), ...paths, caption, callout,
+      calloutAt: meta.done != null ? meta.done + 0.6 : undefined,
+    });
+  }
+  if (s.browserShot && existsSync(browserTakePath(s))) {
+    const callout = s.browserCallout && (await calloutStill(browser, s.browserCallout, join(workDir, `${s.id}-browser-callout.png`)));
+    await compositeTake({
+      take: browserTakePath(s), out: join(clipsDir, `${s.order}-${s.id}-2browser.mp4`), ...paths, caption, callout,
+      calloutAt: 1.2, padColor: '#f9fbfc',
+    });
+  }
+}
+
+/** The audit-log style card after a take (scenario.logShot), with its lines animating in. */
+async function logCard(s, browser) {
+  const shot = await s.logShot(loadState());
   if (!shot?.lines?.length) {
-    console.warn(`  ${scenario.id}: no log lines to show, skipping`);
+    console.warn(`  ${s.id}: no log lines to show, skipping`);
     return null;
   }
-  const page = await browser.newPage({ viewport: { width: W, height: H } });
-  const line = (l) =>
-    `<div style="white-space:pre;overflow:hidden;text-overflow:ellipsis">${l.map(([text, color]) => `<span style="color:${color ?? '#e4e4e7'}">${esc(text)}</span>`).join('')}</div>`;
-  await page.setContent(`<!doctype html><html><body style="margin:0;width:${W}px;height:${H}px;display:flex;
-    flex-direction:column;justify-content:center;align-items:center;background:#16161e;
-    font-family:ui-monospace,Menlo,monospace">
-    <div style="width:1680px;background:#1e1e2e;border-radius:14px;padding:40px 48px;box-shadow:0 20px 60px #0008">
-      <div style="font-size:26px;color:#a78bfa;margin-bottom:28px">${esc(shot.heading)}</div>
-      <div style="font-size:28px;line-height:1.7">${shot.lines.map(line).join('')}</div>
-    </div>
-  </body></html>`);
-  const png = join(workDir, `${scenario.id}-log.png`);
-  await page.screenshot({ path: png });
-  await page.close();
-  const clip = join(clipsDir, `${scenario.order}-${scenario.id}-3log.mp4`);
-  await run('ffmpeg', ['-y', '-loglevel', 'error', '-loop', '1', '-t', String(shot.seconds ?? 6), '-i', png, ...encodeArgs(), clip]);
-  return clip;
+  return motionLogCard(browser, shot, join(clipsDir, `${s.order}-${s.id}-3log.mp4`), shot.seconds ?? 6.5);
 }
 
-function encodeArgs(pre = []) {
-  return [
-    '-vf', `${pre.map((f) => `${f},`).join('')}scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=#16161e,fps=${FPS},format=yuv420p`,
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-an',
-  ];
-}
-
-/** Join every clip in name order into the final video. */
+/** Join every clip in name order, cross-fading between them. */
 async function assemble() {
   const clips = readdirSync(clipsDir).filter((f) => f.endsWith('.mp4')).sort();
   if (clips.length === 0) throw new Error('No clips to assemble');
-  // Re-encode everything to one format so the concat demuxer can join them without glitches.
-  const normDir = ensureDir(join(workDir, 'norm'));
-  const list = [];
-  for (const f of clips) {
-    const norm = join(normDir, f);
-    await run('ffmpeg', ['-y', '-loglevel', 'error', '-i', join(clipsDir, f), ...encodeArgs(), norm]);
-    list.push(`file '${norm.replace(/'/g, `'\\''`)}'`);
-  }
-  const listPath = join(workDir, 'concat.txt');
-  writeFileSync(listPath, list.join('\n') + '\n');
   const out = join(outDir, 'metabase-mcp-demo.mp4');
-  await run('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', '-movflags', '+faststart', out]);
-  const secs = Number(await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', out]));
+  const secs = await crossfade(
+    clips.map((f) => ({
+      file: join(clipsDir, f),
+      // A new scene's card slides in; inside a scene, takes dissolve into each other.
+      transition: /-0card\.mp4$|^99-/.test(f) ? 'smoothleft' : 'fade',
+    })),
+    out,
+  );
   console.log(`\n✔ ${out}  (${clips.length} clips, ${secs.toFixed(0)}s)`);
   return out;
 }
@@ -321,25 +309,28 @@ async function main() {
     });
   }
   loadState();
+  // --rebuild (alias --retrim): re-cut the existing raw takes and redo all graphics, no recording.
+  const rebuild = opts.rebuild || opts.retrim;
 
   if (!opts.assemble) {
     const browser = await launchBrowser();
     try {
-      const numbered = scenarios.map((s, i) => ({ ...s, order: String((i + 1) * 10).padStart(2, '0') }));
+      const paths = await stage(browser);
       if (!only) {
-        await titleCard(INTRO, browser);
-        await titleCard(OUTRO, browser);
+        console.log('● intro and outro cards…');
+        await introCard(browser, INTRO, join(clipsDir, '00-intro.mp4'));
+        await outroCard(browser, OUTRO, join(clipsDir, '99-outro.mp4'));
       }
       for (const s of numbered.filter((x) => !only || only.includes(x.id))) {
-        await titleCard({ id: `${s.order}-${s.id}-0card`, kicker: s.title, caption: s.caption, seconds: 2.5 }, browser);
+        await sceneCard(browser, { ...s, total }, join(clipsDir, `${s.order}-${s.id}-0card.mp4`), s.cardSeconds ?? 2.8);
         const raw = join(workDir, `${s.id}-raw.mp4`);
-        if (opts.retrim && existsSync(raw)) {
-          await trimIdleTail(raw, join(clipsDir, `${s.order}-${s.id}-1term.mp4`), s);
+        if (rebuild) {
+          if (existsSync(raw)) await trimIdleTail(raw, s);
         } else if (!opts['skip-terminal']) {
           await recordTerminal(s);
         }
-        if (opts.retrim) continue;
-        if (s.browserShot && !opts['skip-browser']) await recordBrowser(s, browser);
+        if (s.browserShot && !rebuild && !opts['skip-browser']) await recordBrowser(s, browser);
+        await composeScenario(s, browser, paths);
         if (s.logShot) await logCard(s, browser);
       }
     } finally {

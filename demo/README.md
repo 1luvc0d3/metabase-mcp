@@ -7,7 +7,7 @@ scenarios. macOS first; the scripts are plain Node and should run on Linux too (
 |---|---|---|
 | Setup | `npm run demo:setup` | Prepares a throwaway Metabase and writes the MCP configs to `demo/.out/` |
 | Verify | `npm run demo:verify` | Runs each scenario headlessly with `claude -p` and checks the tool calls and results |
-| Record | `npm run demo:record` | Records a terminal take per scenario (VHS), Metabase browser shots (Playwright), title cards, and joins them into `demo/.out/metabase-mcp-demo.mp4` |
+| Record | `npm run demo:record` | Records a terminal take per scenario (VHS) and Metabase browser shots (Playwright), adds the motion graphics, and cross-fades everything into `demo/.out/metabase-mcp-demo.mp4` |
 
 Scenarios live in [`scenarios.mjs`](scenarios.mjs): a prompt, the server profile, and a `check`
 that inspects the tool calls. When you ship a feature worth showing, add a scenario. `verify`
@@ -35,6 +35,9 @@ Useful flags:
 - `--only workflow,guardrails` (verify and record): run a subset. Re-recording one scene
   replaces its clip, then the video is re-assembled from all clips.
 - `--assemble` (record): rebuild the video from existing clips without re-recording.
+- `--rebuild` (record): re-cut the raw takes already in `demo/.out/work/` and redo every card,
+  caption and composite, without running Claude. Use it to iterate on the look. `--restage`
+  also re-renders the shared backdrop.
 - `--model <alias>` (both).
 - `SERVER_ENTRY=/path/to/dist/index.js npm run demo:setup`: point the configs at another build,
   such as an unmerged branch.
@@ -50,6 +53,20 @@ Useful flags:
   plan name and the stage folder.
 - The first time, the recorder accepts Claude Code's folder-trust prompt for the stage folder
   off camera.
+
+## Motion graphics
+
+[`motion.mjs`](motion.mjs) draws the graphics as code: each animated card (intro, scene cards,
+audit-log card, outro) is an HTML page with CSS animations, rendered frame by frame in Chromium
+and piped to ffmpeg. Every animation is paused and seeked to each frame's time before the
+screenshot, so the output doesn't depend on machine speed. Takes are recorded at the size of the
+stage box (1600×900) and composited onto an animated backdrop with rounded corners, a caption band
+under the take, and a callout that replaces the caption once Claude is done (the `done` time comes
+from the idle-tail trim). The assembler cross-fades between clips: scene cards slide in, takes
+dissolve.
+
+Callouts state what the server does (config facts), never what a particular take showed, because
+`record` doesn't check the take. Run `verify` with the same model first.
 
 ## Things to know
 

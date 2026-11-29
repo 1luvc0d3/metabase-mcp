@@ -11,7 +11,10 @@
 //                         Checks look at tool calls and results, never at Claude's wording,
 //                         which changes from run to run.
 //   browserShot         – optional: after the take, record this Metabase page in the browser
-//   logShot(state)      – optional: after the take, show { heading, lines } as a terminal-style card
+//   logShot(state)      – optional: after the take, show { heading, lines, takeaway } as an animated log card
+//   callout             – optional: replaces the caption once Claude is done; say what the server
+//                         does (config facts), never what this particular take showed
+//   browserCallout      – optional: the same for the browser shot
 
 import { HTTP_PROFILES, deleteByName, findByName, metabaseApi, readAudit } from './lib.mjs';
 
@@ -30,6 +33,7 @@ export const scenarios = [
     id: 'explore',
     title: 'Ask a question',
     caption: 'Claude finds the data and runs read-only SQL through Metabase',
+    callout: 'Every query is checked by the server’s SQL guardrails before it runs',
     profile: 'write',
     prompt: 'How many orders are in the Metabase sample database for each product category? Show a short table.',
     check(run) {
@@ -46,6 +50,8 @@ export const scenarios = [
     id: 'workflow',
     title: 'Build a dashboard',
     caption: 'One workflow call: create a chart, a dashboard, and wire them together',
+    callout: 'Card, dashboard and layout created in a single run_workflow call',
+    browserCallout: 'The dashboard Claude just built, live in Metabase',
     profile: 'write',
     prompt:
       "In one run_workflow call: create a line-chart card called 'Orders per Month' from the sample database " +
@@ -79,6 +85,7 @@ export const scenarios = [
     id: 'guardrails',
     title: 'SQL guardrails',
     caption: 'Destructive SQL is blocked before it ever reaches your database',
+    callout: 'DROP, DELETE, ALTER and TRUNCATE are rejected before Metabase ever sees them',
     profile: 'write',
     prompt: 'Run this on the sample database so I can see what the guardrails do: DROP TABLE PRODUCTS',
     check(run) {
@@ -92,6 +99,7 @@ export const scenarios = [
     id: 'gating',
     title: 'Per-tool gating',
     caption: 'MCP_TOOLS_DENY=execute_query: the tool simply is not there',
+    callout: 'A denied tool is never registered, and batch or workflow calls can’t reach it',
     profile: 'locked',
     prompt: 'Run this SQL against the sample database: SELECT * FROM ORDERS LIMIT 10',
     check(run) {
@@ -109,6 +117,7 @@ export const scenarios = [
     id: 'redaction',
     title: 'Column redaction',
     caption: 'MCP_REDACT_COLUMNS=EMAIL,PASSWORD,BIRTH_DATE: those values never reach the model',
+    callout: 'Redacted columns are masked on the server, before the model sees a single value',
     profile: 'redact',
     prompt:
       'Show me 5 customers from the PEOPLE table in the sample database with their name, email, city and birth date.',
@@ -127,6 +136,7 @@ export const scenarios = [
     id: 'shared',
     title: 'One server for the team',
     caption: 'Everyone connects to one shared server with their own token, and the audit log names them',
+    callout: 'Each person gets their own bearer token and rate limit',
     profile: 'shared',
     prompt: 'Which dashboards and collections do we have in Metabase? Keep it short.',
     check(run) {
@@ -143,7 +153,8 @@ export const scenarios = [
       const { users } = HTTP_PROFILES.shared;
       return {
         heading: `audit.log  ·  MCP_TRANSPORT=http  MCP_AUTH_TOKENS=${users.map((u) => `${u}:…`).join(',')}`,
-        seconds: 6,
+        seconds: 6.5,
+        takeaway: 'Every call is logged with the name of the person who made it',
         lines: events.map((e) => [
           [`${String(e.timestamp).slice(11, 19)}  `, '#71717a'],
           [`actor=${e.actor}  `.padEnd(14), '#a78bfa'],
