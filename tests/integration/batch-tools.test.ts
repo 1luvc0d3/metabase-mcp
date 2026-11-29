@@ -86,6 +86,30 @@ describe('Batch Tools Integration', () => {
       expect(data.results).toHaveLength(2);
     });
 
+    it('executes get_collections', async () => {
+      const handler = registeredTools.get('batch_execute')?.handler;
+      const result = await handler({ operations: [{ tool: 'get_collections' }, { tool: 'list_dashboards' }] });
+
+      const data = JSON.parse(result.content[0].text);
+      expect(data.succeeded).toBe(2);
+      expect(data.results[0].result.count).toBe(sampleCollections.length);
+      expect(mockClient.getCollections).toHaveBeenCalled();
+    });
+
+    it('passes on the redaction notice from query results', async () => {
+      mockClient.executeQuery.mockResolvedValue({
+        ...sampleQueryResult,
+        redaction: { columns: ['email'], mode: 'mask' },
+      });
+      const handler = registeredTools.get('batch_execute')?.handler;
+      const result = await handler({
+        operations: [{ tool: 'execute_query', args: { database_id: 1, sql: 'SELECT * FROM users LIMIT 5' } }],
+      });
+
+      const data = JSON.parse(result.content[0].text);
+      expect(data.results[0].result.redacted).toMatchObject({ columns: ['email'], mode: 'mask' });
+    });
+
     it('executes get_dashboard by ID', async () => {
       const handler = registeredTools.get('batch_execute')?.handler;
       const result = await handler({

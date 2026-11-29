@@ -7,7 +7,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from './types.js';
 import { createTextResponse, createErrorResponse, createCompactTextResponse } from './types.js';
-import { formatQueryResult, formatSchemaResult } from '../utils/response-formatter.js';
+import { formatQueryResponse, formatSchemaResult } from '../utils/response-formatter.js';
 import { SQLValidationError } from '../utils/errors.js';
 
 export function registerReadTools(server: McpServer, ctx: ToolContext): void {
@@ -163,11 +163,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
           durationMs: duration,
         });
 
-        const formatted = formatQueryResult(
-          result.data.cols,
-          result.data.rows,
-          result.row_count,
-          {
+        const formatted = formatQueryResponse(result, {
             fields,
             format: format ?? 'compact',
             limit: limit ?? ctx.config.metabase.maxRows,
@@ -295,11 +291,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
         ctx.auditLogger.logQuery(database_id, validation.sanitizedSQL, result.row_count, duration);
 
         // Format response
-        const formatted = formatQueryResult(
-          result.data.cols,
-          result.data.rows,
-          result.row_count,
-          {
+        const formatted = formatQueryResponse(result, {
             fields,
             format: format ?? 'compact',
             limit: limit ?? ctx.config.metabase.maxRows,
