@@ -26,6 +26,8 @@ npm run lint
 
 ## Testing Commands
 
+`./scripts/check.sh` runs the type check, lint and tests in parallel, and is what CI's `test` job runs. Run it before opening a PR. The `verify` skill covers exercising the built server.
+
 ```bash
 # Run all tests
 npm test
