@@ -22,7 +22,7 @@ The agents are scheduled Claude Code routines: a daily upstream-release watch, a
 
 ## 1. Agents propose, deterministic gates decide
 
-The agents post as the owner's GitHub account, so GitHub can't tell their PRs from mine, and merge rights can't depend on who wrote a PR. A short script ([`auto-merge-eligible.sh`](../.github/scripts/auto-merge-eligible.sh)) decides instead, from what the diff contains. An agent's version bump qualifies only if it changes exactly one line of one file and both lines match a strict version pattern. The script runs from `main` (`pull_request_target`, see [`auto-merge.yml`](../.github/workflows/auto-merge.yml)), so a PR can't edit its own rules, and it stamps the exact commit it approved. Before going live it was run against past PRs and sorted every one correctly.
+The agents post as the owner's GitHub account, so GitHub can't tell their PRs from mine, and merge rights can't depend on who wrote a PR. A short script ([`auto-merge-eligible.sh`](../.github/scripts/auto-merge-eligible.sh)) decides instead, from what the diff contains. An agent's version bump qualifies only if it changes exactly one line of one file and both lines match a strict version pattern. A scheduled job runs the script from `main` (see [`auto-merge.yml`](../.github/workflows/auto-merge.yml)), so a PR can't edit its own rules, and it merges only the exact commit it approved. Before going live it was run against past PRs and sorted every one correctly.
 
 ## 2. Test against the real system
 
@@ -48,7 +48,7 @@ Issues, logs and web pages are written by strangers and can carry injected instr
 The AI was rarely the problem. Most stalls came from platform details that produce no error:
 
 - Merges made with GitHub's built-in token don't trigger other workflows, so release tooling never saw them. Use a dedicated token.
-- Dependabot-triggered runs can't read normal secrets, so auto-merge is enabled from a separate scheduled job.
+- Dependabot-triggered runs can't read normal secrets, so merging happens in a separate scheduled job.
 - A skipped required job counts as passing. Gate on an always-running summary job.
 - "Branch must be up to date" without a merge queue leaves PRs stuck behind; something has to update them.
 
