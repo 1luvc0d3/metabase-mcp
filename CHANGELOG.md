@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.3](https://github.com/1luvc0d3/metabase-mcp/compare/v2.0.2...v2.0.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** bump cross-spawn from 7.0.6 to 7.1.2 in the runtime-security group across 1 directory ([#119](https://github.com/1luvc0d3/metabase-mcp/issues/119)) ([3e2b072](https://github.com/1luvc0d3/metabase-mcp/commit/3e2b07231cee5e2980587065ae5c2e1b73bb551c))
+
 ## [2.0.2](https://github.com/1luvc0d3/metabase-mcp/compare/v2.0.1...v2.0.2) (2026-11-29)
 
 
