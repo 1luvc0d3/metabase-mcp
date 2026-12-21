@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -173,10 +173,23 @@ export async function deleteByName(state, { dashboards = [], cards = [] }) {
   }
 }
 
-/** Run a command, inherit stderr, resolve with stdout. Rejects on a non-zero exit. */
+/**
+ * True when an executable named `tool` is on PATH. Looked up in-process rather than through
+ * `sh -c "command -v"`, so `run` never starts a shell and file names in its arguments can't
+ * be interpreted as shell syntax.
+ */
+export function onPath(tool) {
+  const exts = process.platform === 'win32' ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';') : [''];
+  return (process.env.PATH ?? '')
+    .split(delimiter)
+    .filter(Boolean)
+    .some((dir) => exts.some((ext) => existsSync(join(dir, tool + ext))));
+}
+
+/** Run a command (never through a shell), inherit stderr, resolve with stdout. Rejects on a non-zero exit. */
 export function run(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], ...opts });
+    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], ...opts, shell: false });
     let out = '';
     child.stdout?.on('data', (c) => (out += c));
     child.stderr?.on('data', (c) => (out += opts.mergeStderr ? c : ''));
